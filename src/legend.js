@@ -1,4 +1,4 @@
-import { getEffectiveStyle, applyAttributes } from './styles.js';
+import {applyAttributes} from './styles.js';
 
 /**
  * Draws a node legend into the given SVG selection. Each node type gets a circle rendered with
@@ -8,8 +8,7 @@ import { getEffectiveStyle, applyAttributes } from './styles.js';
  * Replaces any previous legend in the selection.
  *
  * @param {d3.Selection} svg - The SVG (or group) selection to draw the legend into.
- * @param {string[]} nodeTypes - The node types to include.
- * @param {Object} styleData - User style data (as in prepared_data.style).
+ * @param {Map<string, object>} styles - Representative resolved styles by legend category.
  * @param {Object} [options]
  * @param {Set<string>} [options.hiddenTypes] - Types currently filtered out.
  * @param {(type: string) => void} [options.onToggle] - Called with the type when a row is clicked.
@@ -19,7 +18,7 @@ import { getEffectiveStyle, applyAttributes } from './styles.js';
  * @param {number} [options.labelGap=10] - Horizontal gap between the circle and its label.
  * @returns {d3.Selection} The legend group.
  */
-export function createLegend(svg, nodeTypes, styleData, options = {}) {
+export function createLegend(svg, styles, options = {}) {
   const {hiddenTypes = new Set(), onToggle, x = 10, y = 10, rowPadding = 8, labelGap = 10} = options;
 
   svg.select("g.legend").remove();
@@ -27,15 +26,14 @@ export function createLegend(svg, nodeTypes, styleData, options = {}) {
     .attr("class", "legend")
     .attr("transform", `translate(${x},${y})`);
 
-  const entries = nodeTypes.map(type => {
-    const style = getEffectiveStyle(styleData, "node", type);
-    const r = Number(style.r) || 5;
+  const entries = [...styles].map(([type, style]) => {
+    const r = Number(style.r);
     const strokeWidth = Number(style["stroke-width"]) || 0;
     return {type, style, extent: r + strokeWidth / 2};
   });
 
   // Circles are centered in a column wide enough for the largest one.
-  const cx = Math.max(0, ...entries.map(e => e.extent));
+  const cx = entries.reduce((max, entry) => Math.max(max, entry.extent), 0);
   let offset = 0;
   for (const {type, style, extent} of entries) {
     const hidden = hiddenTypes.has(type);

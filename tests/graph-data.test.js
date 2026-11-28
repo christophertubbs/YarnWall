@@ -18,26 +18,26 @@ test('simulation copies isolate coordinates and endpoint mutation from prepared 
   assert.equal(graph.links[0].hovered, true);
 });
 
-test('both engines retain linked nodes and materialize each missing endpoint once', () => {
+test('both engines retain declared isolated nodes and assign parallel render positions', () => {
+  const nodes = [{id: 'unused'}, {id: 'a', name: 'Alpha'}, {id: 'b', name: 'Beta'}];
   const graph = copyGraphData({
-    nodes: [{id: 'unused'}, {id: 'a', name: 'Alpha', type: 'app'}],
-    links: [{source: 'a', target: 'b'}, {source: 'b', target: 'c'}, {source: 'c', target: 'b'}]
+    nodes,
+    links: [{source: 'a', target: 'b'}, {source: 'b', target: 'a'}, {source: 'a', target: 'a'}]
   });
-  assert.deepEqual(graph.nodes, [
-    {id: 'a', name: 'Alpha', type: 'app'},
-    {id: 'b', name: 'b', type: 'unknown'},
-    {id: 'c', name: 'c', type: 'unknown'}
-  ]);
-  assert.deepEqual(copyGraphData({nodes: [{id: 'unused'}], links: []}), {nodes: [], links: []});
+  assert.deepEqual(graph.nodes, nodes);
+  assert.notEqual(graph.nodes[0], nodes[0]);
+  assert.deepEqual(graph.links.map(link => [link.parallel, link.parallelCount, link.orientation]),
+    [[0, 2, 1], [1, 2, -1], [0, 1, 1]]);
+  assert.deepEqual(copyGraphData({nodes: [{id: 'unused'}], links: []}), {nodes: [{id: 'unused'}], links: []});
 });
 
 test('interaction updates match nodes by ID and retain simulation positions and endpoint objects', () => {
   const source = {id: 'a', x: 10, y: 20, z: 30};
   const target = {id: 'b', x: 40, y: 50, z: 60};
-  const graph = {nodes: [source, target], links: [{source, target}]};
+  const graph = {nodes: [source, target], links: [{key: 5, source, target}]};
   const prepared = {
     nodes: [{id: 'b', impacted: true}, {id: 'a', hovered: true}],
-    links: [{source: 'a', target: 'b', impacted: true, hovered: true}]
+    links: [{key: 5, source: 'a', target: 'b', impacted: true, hovered: true}]
   };
   syncGraphFlag(graph, prepared, 'impacted');
   syncGraphFlag(graph, prepared, 'hovered');
@@ -64,12 +64,12 @@ test('missing prepared entries clear stale interaction flags', () => {
   assert.equal(graph.links[0].impacted, false);
 });
 
-test('link force strengths preserve impact precedence and relationship types', () => {
-  assert.equal(linkStrength({type: 'default'}), 0.1);
-  assert.equal(linkStrength({type: 'indirect'}), 0.01);
-  assert.equal(linkStrength({type: 'runson'}), 1);
-  assert.equal(linkStrength({type: 'indirect', impacted: true}), 1);
-  assert.equal(linkDistance({type: 'runson'}), 5);
-  assert.equal(linkDistance({type: 'default'}), 50);
-  assert.equal(linkDistance({type: 'indirect'}), 50);
+test('link force strengths use explicit settings with independent defaults and impact precedence', () => {
+  assert.equal(linkStrength({relation: 'runson'}), 0.1);
+  assert.equal(linkStrength({settings: {strength: 1}}), 1);
+  assert.equal(linkStrength({settings: {strength: 0.01}}), 0.01);
+  assert.equal(linkStrength({impacted: true, settings: {strength: 0.01}}), 1);
+  assert.equal(linkDistance({settings: {distance: 5}}), 5);
+  assert.equal(linkDistance({settings: {distance: 0}}), 0);
+  assert.equal(linkDistance({relation: 'runson'}), 50);
 });

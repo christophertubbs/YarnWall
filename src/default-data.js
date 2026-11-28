@@ -1,17 +1,23 @@
+import {parseDocument} from './data.js';
+
 /**
- * Loads the public example relative to the current app location, including subdirectory hosting.
- * @param {typeof fetch} [fetchData=fetch] - Fetch implementation, replaceable for verification.
- * @returns {Promise<Object>} Parsed source graph with node/edge metadata intact.
- * @throws {Error} When the request fails or the response is not a usable source graph.
+ * Fetches and validates one JGF document.
+ * @param {string} url - URL relative to the application or an absolute URL.
+ * @param {RequestInit} [options] - Optional request settings.
+ * @param {typeof fetch} [fetchData=fetch] - Fetch implementation.
+ * @returns {Promise<ReturnType<typeof parseDocument>>} Source and renderable graphs.
  */
-export async function loadDefaultSourceData(fetchData = fetch) {
-  const response = await fetchData('./data/default_data.json');
-  if (!response.ok) throw new Error(`Default data request failed: ${response.status}`);
-  const data = await response.json();
-  if (!data || !Array.isArray(data.nodes_array) || data.nodes_array.length === 0
-      || !Array.isArray(data.links_meta) || !Array.isArray(data.links_implied)
-      || !data.paths || typeof data.paths !== 'object' || Array.isArray(data.paths)) {
-    throw new Error('Default data is not a usable source graph.');
-  }
-  return data;
+export async function loadGraphDocument(url, options, fetchData = fetch) {
+  const response = await fetchData(url, options);
+  if (!response.ok) throw new Error(`Graph request failed (HTTP ${response.status}).`);
+  return parseDocument(await response.text(), 'Graph response');
+}
+
+/**
+ * Loads the example relative to the app location, including subdirectory hosting.
+ * @param {typeof fetch} [fetchData=fetch] - Fetch implementation.
+ * @returns {Promise<ReturnType<typeof parseDocument>>} Source and renderable graphs.
+ */
+export function loadDefaultSourceData(fetchData = fetch) {
+  return loadGraphDocument('./data/default_jgf_data.json', undefined, fetchData);
 }

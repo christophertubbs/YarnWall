@@ -1,139 +1,124 @@
-﻿import { Liquid } from 'liquidjs';
+import {Liquid} from 'liquidjs';
 
 export const liquidEngine = new Liquid();
 
 /**
- * Lists every node type in the source data in first-appearance order, so the legend stays stable
- * regardless of the anchor or any active filter. 'unknown' is included when requested (nodes referenced
- * by links but absent from nodes_array) or when it is currently hidden.
+ * Builds a filter retaining each legend category outside the hidden set.
+ * @param {string[]} types - Categories in legend order.
+ * @param {Set<string>} hiddenTypes - Categories hidden by the user.
+ * @returns {object[]} A filter list or an empty array to clear filtering.
  */
-export function getAllNodeTypes(nodes_array, includeUnknown) {
-  const types = [...new Set(nodes_array.map(d => d[1]))];
-  if (includeUnknown && !types.includes('unknown')) types.push('unknown');
-  return types;
+export function buildTypeFilters(types, hiddenTypes) {
+  return hiddenTypes.size === 0 ? [] : [{type: types.filter(type => !hiddenTypes.has(type))}];
 }
 
 /**
- * Builds the node filter list that retains every type except the hidden ones.
- * An empty list (no filtering) is returned when nothing is hidden.
+ * Tests a filter against a prepared node, retaining all nodes on invalid expressions.
+ * @param {object} node - Prepared node and its metadata.
+ * @param {string|object} filter - Liquid expression or required field values.
+ * @returns {boolean} Whether the node matches.
  */
-export function buildTypeFilters(allTypes, hiddenTypes) {
-  if (hiddenTypes.size === 0) return [];
-  return [{type: allTypes.filter(t => !hiddenTypes.has(t))}];
+function matchesFilter(node, filter) {
+  if (typeof filter === 'string') {
+    try {
+      return !!liquidEngine.evalValueSync(filter, node);
+    } catch (error) {
+      console.warn('Invalid node filter expression:', error);
+      return true;
+    }
+  }
+  return filter && Object.entries(filter).every(([key, value]) =>
+    Array.isArray(value) ? value.includes(node[key]) : node[key] === value);
 }
 
 /**
- * Applies the specified node filters to the prepared data. If the nodeFilters array is
- * *empty*, no filters will be applied and all nodes will be retained. If not empty, only
- * nodes matching the filters will be retained.
- * 
- * Filter objects may be a simple object whose attributes must match the target, or
- * may be a LiquidJS expression string that evaluates to a boolean.
- * 
- * If merge_links is true, links will be merged to maintain connectivity after nodes
- * after nodes are filtered out. Metadata from the original links will be merged--if
- * the same metadata key exists in multiple original links, the last one encountered
- * will take precedence.
- * 
- * Side effects: Modifies prepared_data by potentially removing nodes and links that do not match the filters!
- * 
- * @param {Object} prepared_data - The prepared data containing nodes and links.
- * @param {Array} nodeFilters - The array of node filter objects to apply.
- * @param {boolean} merge_links - Whether to merge links to heal the paths broken by dropping nodes.
+ * Finds the orientation-independent key for an undirected pair.
+ * @param {string} source - First node identifier.
+ * @param {string} target - Second node identifier.
+ * @param {boolean} directed - Whether ordering defines a separate connection.
+ * @returns {string} Unambiguous connection key.
  */
-export function applyNodeFilters(prepared_data, nodeFilters, merge_links) {
-  if(merge_links === undefined) merge_links = true;
-  if(!nodeFilters) nodeFilters = [];
-  if(nodeFilters.length === 0) return;
+function connectionKey(source, target, directed) {
+  if (!directed && source > target) return JSON.stringify([target, source, directed]);
+  return JSON.stringify([source, target, directed]);
+}
 
-  // A node is retained if it matches any one of the filters.
-  const matchesFilter = (node, filter) => {
-    if (typeof filter === 'string') {
-      try {
-        return !!liquidEngine.evalValueSync(filter, node);
-      } catch (e) {
-        console.warn(`Invalid node filter expression: ${filter}`, e);
-        return true; // Invalid filters are no-ops!
-      }
-    }
-    if (filter && typeof filter === 'object') {
-      return Object.entries(filter).every(([k, v]) => Array.isArray(v) ? v.includes(node[k]) : node[k] === v);
-    }
-    return false;
-  };
-
-  const kept = new Set();
-  for (const node of prepared_data.nodes) {
-    if (nodeFilters.some(f => matchesFilter(node, f))) kept.add(node.id);
+/**
+ * Filters the application view and heals connectivity across hidden nodes.
+ * Original edges retain identity and metadata. Derived edges carry the final
+ * contributing style, merged metadata, and impact from their route.
+ * @param {object} prepared - Mutable view with string link endpoints.
+ * @param {(string|object)[]} filters - Alternative Liquid or field filters.
+ */
+export function applyNodeFilters(prepared, filters) {
+  if (filters.length === 0) return;
+  const kept = new Set(prepared.nodes.filter(node => node.synthetic
+      || filters.some(filter => matchesFilter(node, filter))).map(node => node.id));
+  const direct = prepared.links.filter(link => kept.has(link.source) && kept.has(link.target));
+  const directConnections = new Map();
+  for (const link of direct) {
+    const key = connectionKey(link.source, link.target, link.directed);
+    if (!directConnections.has(key)) directConnections.set(key, []);
+    directConnections.get(key).push(link);
   }
-
-  const originalLinks = prepared_data.links;
-  prepared_data.nodes = prepared_data.nodes.filter(n => kept.has(n.id));
-
-  // Drop filtered-out nodes from resolved paths so the sidebar and impact computation only see retained nodes.
-  for (const k in prepared_data.paths) {
-    const resolved = prepared_data.paths[k].paths_resolved;
-    prepared_data.paths[k].paths_resolved = resolved
-      .map(p => p.filter(e => typeof e !== 'string' || kept.has(e)))
-      .filter(p => p.length > 0);
+  const outgoing = new Map();
+  /**
+   * Adds an oriented traversal while sharing its original link.
+   * @param {string} source - The node from which to traverse.
+   * @param {string} target - The next node.
+   * @param {object} link - The original link.
+   */
+  function add(source, target, link) {
+    if (!outgoing.has(source)) outgoing.set(source, []);
+    outgoing.get(source).push({target, link});
   }
-
-  const linkMeta = l => { const { source, target, ...meta } = l; return meta; };
-  const newLinks = [];
-  const seen = new Map();
-  const addLink = (source, target, meta) => {
-    const key = `${source}>${target}`;
-    const existing = seen.get(key);
-    if (existing) {
-      // Later metadata wins, but a link stays impacted if any contributing link was.
-      const impacted = existing.impacted || meta.impacted;
-      Object.assign(existing, meta);
-      if (impacted !== undefined) existing.impacted = impacted;
-      return;
-    }
-    const link = {source, target, ...meta};
-    seen.set(key, link);
-    newLinks.push(link);
-  };
-
-  const linkId = e => (typeof e === 'object' ? e.id : e);
-  for (const l of originalLinks) {
-    if (kept.has(linkId(l.source)) && kept.has(linkId(l.target))) {
-      addLink(linkId(l.source), linkId(l.target), linkMeta(l));
-    }
+  for (const link of prepared.links) {
+    add(link.source, link.target, link);
+    if (!link.directed && link.source !== link.target) add(link.target, link.source, link);
   }
-
-  if (merge_links) {
-    const outgoing = new Map();
-    for (const l of originalLinks) {
-      const s = linkId(l.source);
-      if (!outgoing.has(s)) outgoing.set(s, []);
-      outgoing.get(s).push(l);
-    }
-    // From each kept node, walk through chains of dropped nodes to the kept nodes beyond them.
-    for (const start of kept) {
-      for (const first of outgoing.get(start) || []) {
-        if (kept.has(linkId(first.target))) continue;
-        const visited = new Set();
-        const stack = [{link: first, meta: linkMeta(first)}];
-        while (stack.length) {
-          const {link, meta} = stack.pop();
-          const target = linkId(link.target);
-          if (kept.has(target)) {
-            if (target !== start) addLink(start, target, meta);
+  const healed = new Map();
+  for (const source of kept) {
+    for (const first of outgoing.get(source) ?? []) {
+      if (kept.has(first.target)) continue;
+      const visited = new Map();
+      const stack = [{...first, impacted: first.link.impacted, directed: first.link.directed}];
+      while (stack.length > 0) {
+        const visit = stack.pop();
+        const {target, link, impacted, directed} = visit;
+        if (kept.has(target)) {
+          if (target === source) continue;
+          const pair = connectionKey(source, target, directed);
+          // An original edge already supplies this connection. Preserve parallel originals.
+          const existing = directConnections.get(pair);
+          if (existing) {
+            if (impacted) existing.forEach(edge => { edge.impacted = true; });
             continue;
           }
-          if (visited.has(target)) continue;
-          visited.add(target);
-          for (const next of outgoing.get(target) || []) {
-            const nextMeta = linkMeta(next);
-            const impacted = meta.impacted || nextMeta.impacted;
-            stack.push({link: next, meta: {...meta, ...nextMeta, ...(impacted !== undefined ? {impacted} : {})}});
-          }
+          const metadata = Object.assign(Object.create(null), healed.get(pair)?.metadata);
+          const trail = [];
+          for (let part = visit; part; part = part.previous) trail.push(part.link);
+          for (const segment of trail.reverse()) Object.assign(metadata, segment.metadata);
+          healed.set(pair, {
+            source, target, key: `healed:${pair}`, directed, metadata,
+            style: link.style, settings: link.settings, type: link.type,
+            impacted: impacted || !!healed.get(pair)?.impacted, derived: true
+          });
+          continue;
+        }
+        const state = (directed ? 1 : 0) | (impacted ? 2 : 0);
+        const previous = visited.get(target) ?? 0;
+        if (previous & (1 << state)) continue;
+        visited.set(target, previous | (1 << state));
+        for (const next of outgoing.get(target) ?? []) {
+          stack.push({
+            ...next, previous: visit, impacted: impacted || next.link.impacted, directed: directed || next.link.directed
+          });
         }
       }
     }
   }
-
-  prepared_data.links = newLinks;
+  prepared.links = [...direct, ...healed.values()];
+  const visibleEndpoints = new Set(prepared.links.flatMap(link => [link.source, link.target]));
+  prepared.nodes = prepared.nodes.filter(node => kept.has(node.id)
+    && (!node.synthetic || visibleEndpoints.has(node.id)));
 }

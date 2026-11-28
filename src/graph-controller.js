@@ -1,7 +1,10 @@
 /**
  * @typedef {Object} GraphNode
  * @property {string} id - Stable node identifier.
- * @property {string} type - Node style/type key.
+ * @property {string} type - Legend category.
+ * @property {Object} style - Resolved render attributes.
+ * @property {Object} [metadata] - Original JGF metadata.
+ * @property {boolean} [synthetic] - Hyperedge incidence junction.
  * @property {string} name - Display label.
  * @property {boolean} [impacted] - Whether the user marked this node impacted.
  * @property {boolean} [hovered] - Whether the sidebar is highlighting this node.
@@ -9,15 +12,20 @@
  * @typedef {Object} GraphLink
  * @property {string} source - Source node ID, before simulation.
  * @property {string} target - Target node ID, before simulation.
- * @property {string} type - Link style/type key.
+ * @property {string|number} key - Renderer-only stable link key.
+ * @property {Object} style - Resolved render attributes.
+ * @property {boolean} directed - Whether the link has a direction.
+ * @property {string} [id] - Declared JGF relationship identifier.
+ * @property {Object} [metadata] - Original JGF metadata.
+ * @property {Object} [pathStyle] - Appearance of the currently hovered path.
  * @property {boolean} [impacted] - Whether impact reaches this link.
  * @property {boolean} [hovered] - Whether the sidebar is highlighting this link.
  *
  * @typedef {Object} GraphRenderOptions
  * @property {HTMLElement} container - Parent for the engine's graph element.
- * @property {{nodes: GraphNode[], links: GraphLink[], style: Object}} preparedData
+ * @property {{nodes: GraphNode[], links: GraphLink[]}} preparedData
  *   Prepared graph; engines must copy nodes/links before simulation mutation.
- * @property {string} anchor - Selected node ID, or an empty string.
+ * @property {string|null} anchor - Selected node ID or null.
  * @property {(event: MouseEvent, node: GraphNode) => void} onNodeClick
  *   Application-owned navigation and impact handling.
  *

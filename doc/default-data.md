@@ -1,64 +1,52 @@
 # Metadata-rich example data
 
-[public/data/default_data.json](../public/data/default_data.json) models a
-**fictional** Atlas Commerce system: 115 nodes, 178 directed relationships,
-20 listed scenarios, and 130 unlisted supporting paths. It includes source
-ownership, function calls, class dependencies, inheritance, interfaces,
-databases, events, deployment, tests, and operational context. Its source files,
-contacts, endpoints, test cases, and operational targets are illustrative.
-It describes neither YarnWall's implementation nor a real application.
+[The default JGF dataset](../public/data/default_jgf_data.json) models the
+fictional Atlas Commerce system. Its 115 nodes and 178 directed relationships
+cover source ownership, function calls, class dependencies, inheritance,
+interfaces, databases, events, deployment, tests, and operations. Click
+**Use default data** on the opening screen or drop the file into the viewer.
 
-With the development server running, open:
+Both graph engines support the sample. The legend uses explicit style references,
+including `class`, `method`, and `function`. A text filter can use
+`type == 'class'` or filter by domain metadata with `metadata.owner == 'commerce'`.
+The sample's `planned_views` metadata records design examples for semantic
+projections and saved views.
 
-```text
-http://localhost:5173/?input=./data/default_data.json
-```
+## Legacy migration
 
-Use the port printed by Vite if it differs. You can also drop the JSON file on
-the page. This public sample does not replace the empty startup dataset imported
-from `src/assets/default_data.json`.
+[The original fixture](../public/data/default_data.json) and its
+[companion schema](../public/data/default_data.schema.json) remain available for
+verification. `node scripts/migrate-default-data.mjs` regenerates the JGF file.
 
-## What is supported today
+| Original field | JGF location and meaning |
+| --- | --- |
+| `_meta.id`, `_meta.title` | `graph.id`, `graph.label` |
+| `_meta`, `$schema` | All dataset metadata under `graph.metadata`, with the original schema reference in `sourceSchema` |
+| `nodes_array` ID, label, metadata | Key, `label`, and `metadata` in `graph.nodes` |
+| Node render type | Explicit `node.metadata.style_refs` |
+| `links_meta` ID and pair | `edge.id`, `edge.source`, and `edge.target` |
+| Edge type and direction | `edge.relation` retains the legacy type, `edge.directed` retains direction, and the original semantic `metadata.relationship` remains available |
+| Edge appearance and layout | Explicit `edge.metadata.style_refs` and, where applicable, numeric layout settings in `edge.metadata.yarnwall` |
+| `links_implied` | `includeWithTarget` on the corresponding explicit relationship |
+| `paths` | 153 concrete relationship walks in `graph.metadata.paths`, grouped into the original 150 paths, 20 of them listed |
+| Path alternatives and component | Grouped concrete walks retain alternative branches. A component span retains the reusable payment subpath in the sidebar. |
+| `style.node`, `style.link` | Named definitions with `attributes` in `graph.metadata.styling.node` and `.edge` |
 
-The sample retains the current `nodes_array`, `links_meta`, `links_implied`,
-`paths`, and `style` structure. It renders through both graph engines. Node types
-such as `class`, `method`, and `function` are ordinary custom types with styles;
-the existing legend can toggle them, and the text filter can use
-`type == 'class'` or `type == 'function' or type == 'method'` today.
-
-Metadata inspection, grouping by arbitrary fields, saved views, and semantic
-class/function projections are future features. The `_meta.planned_views` entries
-are design examples, not executable configuration.
-
-| Location | Meaning | Current handling |
-| --- | --- | --- |
-| `nodes_array[i][0..2]` | Stable ID, render type, display name | Used to prepare and render nodes |
-| `nodes_array[i][3]` | Node metadata object | Retained in merged source data; ignored when preparing nodes |
-| `links_meta[i].link` | Ordered source/target IDs | Used to match an existing rendered edge |
-| `links_meta[i].type` | Visual relationship type | Used for link styling/force behavior |
-| `links_meta[i].id` and `.metadata` | Stable edge identity and metadata | Retained in source data; ignored when preparing edges |
-| `paths[id].metadata` | Scenario purpose, conditions, ownership, provenance | Retained with path objects; no metadata UI |
-| `_meta` | Dataset description, vocabularies, planned views | Ignored by current source merging |
-| `$schema` | Editor/validator reference to the companion schema | Ignored by the application |
-
-The JSON-copy button serializes the **merged source**. Node tuple metadata,
-edge metadata, and path metadata survive that operation. Top-level `_meta` and
-`$schema` do not currently survive URL/drop import because `mergeSourceData`
-copies only recognized top-level keys. Keep the original file as the complete
-dataset artifact. A future metadata implementation should explicitly preserve
-dataset metadata and join custom fields into prepared nodes/links.
+The migrated relationships include every pair used by the original paths and
+the implied configuration relationship. The [migration tests](../tests/default-data.test.js)
+compare identifiers, endpoints, direction, metadata, style definitions, path
+variants, and rendered anchor and impact behavior.
 
 ## Node metadata
 
-Each node is a four-element tuple. The fourth element is a proposed extension
-convention for this sample, not a previously established public API:
+Each JGF node is keyed by ID. This entry shows a few of the fields in the
+sample's `method:OrderService.placeOrder` node.
 
 ```json
-[
-  "method:OrderService.placeOrder",
-  "method",
-  "OrderService.placeOrder()",
-  {
+{
+  "label": "OrderService.placeOrder()",
+  "metadata": {
+    "style_refs": ["method"],
     "kind": "method",
     "domain": "orders",
     "owner": "commerce",
@@ -69,10 +57,10 @@ convention for this sample, not a previously established public API:
       "module": "module:orders-domain"
     }
   }
-]
+}
 ```
 
-This is a shortened excerpt; full records also include descriptions, tags,
+Full records also include descriptions, tags,
 classification, lifecycle, criticality, documentation, and provenance. Use
 namespaced IDs rather than display labels for joins. For example,
 `PaymentService.authorize()` and `SandboxPaymentGateway.authorize()` have
@@ -81,10 +69,10 @@ different IDs despite sharing a method name.
 Common fields deliberately use the same names on nodes, edges, and paths:
 
 - `dataset`: Stable dataset identifier.
-- `kind`: Semantic record kind; node kinds match the tuple's render type.
-- `description`: Human-readable context for a future inspector.
+- `kind`: Semantic record kind. The sample uses the same name for many style references.
+- `description`: Human-readable context for inspection.
 - `domain`, `owner`, `service`, `layer`, `environment`: Grouping dimensions.
-  `service` is a node ID or `null`; `owner` and `domain` join `_meta` catalogs.
+  `service` is a node ID or `null`; `owner` and `domain` join the catalogs under graph metadata.
 - `classification`, `criticality`, `lifecycle`, `tags`: Filtering and annotation
   fields with consistent vocabularies. Classification is modeled information
   sensitivity, not an access-control mechanism implemented by YarnWall.
@@ -112,10 +100,10 @@ Other node types carry their own details:
 
 ## Edge metadata and direction
 
-Every `links_meta` entry has an `id`, `link`, `type`, and `metadata`. The visual
-`type` is separate from `metadata.relationship`: for example, a hosting edge
-uses `type: "runson"` and `relationship: "runs_on"`. All entries have descriptions,
-ownership, category, direction, evidence, and projection references.
+Each JGF edge has an ID, source, target, relation, direction, and metadata.
+For example, the hosting edge preserves `relation: "runson"` from the earlier
+type label and `metadata.relationship: "runs_on"` from the semantic data.
+The named edge style sets appearance independently.
 
 | Relationship | Direction |
 | --- | --- |
@@ -137,20 +125,11 @@ checkout path. Data-access edges distinguish reads/writes, transaction scope,
 and sensitive fields. Messaging edges identify event type, schema version,
 routing key, exchange, subscription, delivery guarantees, and deduplication.
 
-The renderer currently identifies an edge by its ordered endpoint pair and
-collapses parallel relationships. This sample has one `links_meta` record per
-pair, avoiding metadata that would silently overwrite a previous record's type.
-Multiple observations or relationship meanings between the same endpoints
-should be represented inside one metadata record until multigraph support is
-implemented. A stable edge ID remains useful for future evidence lists and
-inspector selection even though the renderer does not use it yet.
-
-`links_meta` describes edges; when explicit paths exist, it does not independently
-create every listed edge. The 130 unlisted support paths ensure that structural,
-deployment, and verification edges appear alongside the listed scenarios. Their
-`metadata.edge_id` points back to the relationship they expose. The single
-`links_implied` entry keeps checkout configuration alongside order placement;
-it adds context, not another execution step.
+The sample uses 130 unlisted supporting paths to expose structural, deployment,
+and verification relationships near a selected node. Their `metadata.edge_id`
+points to the relationship they describe. The configuration link uses
+`includeWithTarget` to keep checkout configuration visible alongside order
+placement.
 
 ## Future class/function views
 
@@ -175,17 +154,8 @@ Similarly, a shared event broker does not imply that every event reaches every
 consumer. Use routing keys, event contracts, subscription bindings, and focused
 scenario paths to preserve messaging meaning when grouping services.
 
-## Schema and validation
+## Verification
 
-[default_data.schema.json](../public/data/default_data.schema.json) uses
-[JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12/schema).
-It documents and validates **this example's conventions**; it is not a claim that
-YarnWall already enforces a universal schema. Metadata objects allow additional
-fields so future experiments can add detail without changing the base shape.
-
-The schema validates shapes, vocabularies, tuple layouts, and many typed metadata
-fields. [tests/default-data.test.js](../tests/default-data.test.js) checks unique
-IDs/pairs, cross references, source ranges, view ownership mappings, event
-examples, path expansion/coverage, and metadata survival through the real merge
-helper. Run these checks with `npm test`. Runtime schema validation is not added
-to the loader by this sample.
+Run `npm test` to verify both fixtures and the application mapping. For the
+supported JGF fields, validation rules, and renderer behavior, see the
+[input format guide](jgf-input.md).

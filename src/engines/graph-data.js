@@ -1,63 +1,85 @@
 /**
- * Copies a prepared graph for a mutating force simulation, retaining linked nodes.
- * Referenced but undeclared nodes receive the same unknown-node fallback in every engine.
- * @param {import('../graph-controller.js').GraphRenderOptions['preparedData']} preparedData
- *   Application-owned graph with string link endpoints.
- * @returns {{nodes: import('../graph-controller.js').GraphNode[], links: import('../graph-controller.js').GraphLink[]}}
- *   Independent node/link objects for the engine to mutate.
+ * Copies prepared records for a mutating force simulation, including isolated nodes.
+ * @param {import('../graph-controller.js').GraphRenderOptions['preparedData']} preparedData - Application view.
+ * @returns {object} Independent node and link records.
  */
 export function copyGraphData(preparedData) {
-  const links = [];
-  const linkedIds = new Set();
-  for (const link of preparedData.links) {
-    links.push({...link});
-    linkedIds.add(link.source);
-    linkedIds.add(link.target);
+  const nodes = preparedData.nodes.map(node => ({...node}));
+  const links = preparedData.links.map(link => ({...link}));
+  const groups = new Map();
+  for (const link of links) {
+    const ends = [link.source, link.target].sort();
+    const key = JSON.stringify(ends);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(link);
   }
-  const nodes = [];
-  const knownIds = new Set();
-  for (const node of preparedData.nodes) {
-    if (!linkedIds.has(node.id)) continue;
-    nodes.push({...node});
-    knownIds.add(node.id);
-  }
-  for (const id of linkedIds) {
-    if (knownIds.has(id)) continue;
-    nodes.push({id, type: 'unknown', name: id});
-    knownIds.add(id);
+  for (const group of groups.values()) {
+    for (const [index, link] of group.entries()) {
+      link.parallel = index;
+      link.parallelCount = group.length;
+      link.orientation = link.source <= link.target ? 1 : -1;
+    }
   }
   return {nodes, links};
 }
 
 /**
- * Copies an interaction flag into simulation data without replacing coordinates/endpoints.
- * @param {{nodes: Object[], links: Object[]}} graphData - Mutable simulation graph.
- * @param {{nodes: Object[], links: Object[]}} preparedData - Current application graph.
+ * Copies an interaction flag without replacing simulation coordinates or endpoints.
+ * @param {{nodes: object[], links: object[]}} graphData - Simulation graph.
+ * @param {{nodes: object[], links: object[]}} preparedData - Current application graph.
  * @param {'impacted'|'hovered'} flag - State to synchronize.
- * @returns {void}
  */
 export function syncGraphFlag(graphData, preparedData, flag) {
-  const byId = new Map();
-  for (const node of preparedData.nodes) byId.set(node.id, node);
+  const byId = new Map(preparedData.nodes.map(node => [node.id, node]));
   for (const node of graphData.nodes) node[flag] = !!byId.get(node.id)?.[flag];
-  for (const [index, link] of graphData.links.entries()) link[flag] = !!preparedData.links[index]?.[flag];
+  const byKey = new Map(preparedData.links.map(link => [link.key, link]));
+  for (const link of graphData.links) {
+    const prepared = byKey.get(link.key);
+    link[flag] = !!prepared?.[flag];
+    if (flag === 'hovered') link.pathStyle = prepared?.pathStyle;
+  }
 }
 
 /**
- * Chooses a link's force strength consistently across the 2D and 3D engines.
+ * Chooses force strength using impact and explicit view settings.
  * @param {import('../graph-controller.js').GraphLink} link - Link to evaluate.
  * @returns {number} Link force strength.
  */
 export function linkStrength(link) {
-  if (link.impacted || link.type === 'runson') return 1;
-  return link.type === 'indirect' ? 0.01 : 0.1;
+  return link.impacted ? 1 : link.settings?.strength ?? 0.1;
 }
 
 /**
- * Keeps hosting relationships close while allowing other links more layout space.
+ * Returns the link's preferred span in scene units.
  * @param {import('../graph-controller.js').GraphLink} link - Link to evaluate.
- * @returns {number} Preferred link distance in scene units.
+ * @returns {number} Preferred link distance.
  */
 export function linkDistance(link) {
-  return link.type === 'runson' ? 5 : 50;
+  return link.settings?.distance ?? 50;
+}
+
+/**
+ * Adds temporary hover, path and impact appearance to a resolved edge style.
+ * @param {import('../graph-controller.js').GraphLink} link - Link and its interaction flags.
+ * @returns {object} Appearance for this frame.
+ */
+export function linkStyle(link) {
+  if (!link.hovered && !link.impacted) return link.style;
+  return {
+    ...link.style,
+    ...(link.hovered ? {'stroke-width': 3, ...link.pathStyle} : {}),
+    ...(link.impacted ? {stroke: 'red'} : {})
+  };
+}
+
+/**
+ * Builds plain-text tooltip content from graph identity and display fields.
+ * @param {object} element - Prepared node or relationship segment.
+ * @returns {string} Tooltip text.
+ */
+export function graphTooltip(element) {
+  if (element.derived) return 'Connection through hidden nodes';
+  const title = element.label ?? element.name ?? element.relation;
+  return [...new Set([title, element.id, element.relation, element.metadata?.description]
+    .filter(text => typeof text === 'string' && text.length > 0))].join('\n');
 }

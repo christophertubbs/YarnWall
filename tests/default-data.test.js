@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { createEmptySourceData, mergeSourceData } from '../src/data.js';
+import {readDocument} from '../src/data.js';
+import {prepareGraph} from '../src/graph-view.js';
+import {migrateDefaultData} from '../scripts/migrate-default-data.mjs';
 
 const data = JSON.parse(readFileSync(new URL('../public/data/default_data.json', import.meta.url), 'utf8'));
 const schema = JSON.parse(readFileSync(new URL('../public/data/default_data.schema.json', import.meta.url), 'utf8'));
+const migrated = JSON.parse(readFileSync(new URL('../public/data/default_jgf_data.json', import.meta.url), 'utf8'));
 const nodes = new Map(data.nodes_array.map(node => [node[0], node]));
 const edges = new Map(data.links_meta.map(edge => [JSON.stringify(edge.link), edge]));
 
@@ -63,7 +66,7 @@ function checkMetadata(metadata) {
 
 test('sample identities, counts, and schema references remain consistent', () => {
   assert.equal(nodes.size, data.nodes_array.length, 'Duplicate node ID');
-  assert.equal(edges.size, data.links_meta.length, 'Parallel endpoint pair would collapse today');
+  assert.equal(edges.size, data.links_meta.length, 'The reference fixture has a single relationship per ordered pair');
   assert.equal(new Set(data.links_meta.map(edge => edge.id)).size, data.links_meta.length);
   assert.equal(nodes.size, data._meta.counts.nodes);
   assert.equal(edges.size, data._meta.counts.relationships);
@@ -187,12 +190,81 @@ test('event examples contain their required fields and planned views reference v
   }
 });
 
-test('the actual source merger and JSON serialization retain node, edge, and path metadata', () => {
-  const merged = mergeSourceData(createEmptySourceData(), data);
-  const copied = JSON.parse(JSON.stringify(merged));
-  assert.deepEqual(copied.nodes_array, data.nodes_array);
-  assert.deepEqual(copied.links_meta, data.links_meta);
-  assert.deepEqual(copied.paths, data.paths);
-  assert.deepEqual(copied.links_implied, data.links_implied);
-  assert.deepEqual(copied.style, data.style);
+test('the migration retains every identity, label, metadata field, path variant, and style', () => {
+  assert.deepEqual(migrateDefaultData(data), migrated);
+  const {graph} = migrated;
+  assert.equal(graph.id, data._meta.id);
+  assert.equal(graph.label, data._meta.title);
+  const {paths, styling, sourceSchema, ...metadata} = graph.metadata;
+  assert.equal(sourceSchema, data.$schema);
+  assert.deepEqual(metadata, data._meta);
+  assert.deepEqual(Object.keys(graph.nodes), [...nodes.keys()]);
+  for (const [id, type, label, nodeMetadata] of data.nodes_array) {
+    assert.deepEqual(graph.nodes[id], {label, metadata: {...nodeMetadata, style_refs: [type]}});
+  }
+  assert.equal(graph.edges.length, edges.size);
+  for (const [i, edge] of graph.edges.entries()) {
+    const original = data.links_meta[i];
+    assert.equal(edge.id, original.id);
+    assert.deepEqual([edge.source, edge.target], original.link);
+    assert.equal(edge.relation, original.type);
+    assert.equal(edge.directed, original.metadata.directed);
+    const {style_refs, yarnwall, ...originalMetadata} = edge.metadata;
+    assert.deepEqual(originalMetadata, original.metadata);
+    assert.deepEqual(style_refs, Object.hasOwn(data.style.link, original.type) ? [original.type] : []);
+    const implied = data.links_implied.some(pair => pair[0] === edge.source && pair[1] === edge.target);
+    assert.equal(!!yarnwall?.includeWithTarget, implied);
+    assert.equal(yarnwall?.strength, original.type === 'runson' ? 1 : original.type === 'indirect' ? 0.01 : undefined);
+    assert.equal(yarnwall?.distance, original.type === 'runson' ? 5 : undefined);
+  }
+  for (const [kind, registry] of Object.entries(data.style)) {
+    const definitions = styling[kind === 'link' ? 'edge' : kind];
+    assert.deepEqual(Object.fromEntries(Object.entries(definitions).map(([id, style]) => [id, style.attributes])), registry);
+  }
+  assert.equal(paths.length, Object.keys(data.paths).reduce((sum, id) => sum + expandPath(id).length, 0));
+  for (const [id, original] of Object.entries(data.paths)) {
+    const group = paths.filter(path => (path.group ?? path.id) === id);
+    assert.equal(group[0].id, id);
+    assert.deepEqual(group.map(path => path.nodes), expandPath(id));
+    for (const path of group) {
+      assert.equal(path.label, original.name);
+      assert.equal(path.comment, original.comment);
+      assert.equal(path.unlisted, original.unlisted);
+      assert.deepEqual(path.metadata, original.metadata);
+      assert.deepEqual(path.edges, path.nodes.slice(1).map((target, i) =>
+        edges.get(JSON.stringify([path.nodes[i], target])).id));
+    }
+  }
+});
+
+test('the migrated sample has equivalent default rendering, anchor scope, and impact', () => {
+  const {graphs: [graph], warnings, document} = readDocument(migrated);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(JSON.parse(JSON.stringify(document)), migrated);
+  const view = prepareGraph(graph, null);
+  assert.equal(view.nodes.length, 115);
+  assert.equal(view.links.length, 178);
+  assert.equal(view.links.filter(link => link.directed && link.style['marker-end']).length, 162);
+  for (const node of view.nodes) {
+    const [, type] = nodes.get(node.id);
+    assert.deepEqual(node.style, {fill: '#7f7f7f', ...data.style.node['*'], ...data.style.node[type]});
+  }
+  for (const edge of view.links) {
+    assert.deepEqual(edge.style, {fill: 'none', ...data.style.link['*'], ...data.style.link[edge.relation]});
+  }
+  const anchor = 'function:submitCheckout';
+  const expected = Object.keys(data.paths).flatMap(id => expandPath(id)).filter(path => path.includes(anchor));
+  const selected = prepareGraph(graph, anchor, new Set([anchor]));
+  const expectedEdges = new Set(expected.flatMap(path => path.slice(1).map((target, i) =>
+    edges.get(JSON.stringify([path[i], target])).id)));
+  for (const implied of data.links_implied) {
+    if (expected.some(path => path.includes(implied[1]))) expectedEdges.add(edges.get(JSON.stringify(implied)).id);
+  }
+  assert.deepEqual(new Set(selected.links.map(link => link.id)), expectedEdges);
+  const expectedImpact = new Set(expected.flatMap(path => {
+    const rest = path.slice(path.indexOf(anchor));
+    return rest.slice(1).map((target, i) => edges.get(JSON.stringify([rest[i], target])).id);
+  }));
+  const impacted = prepareGraph(graph, null, new Set([anchor])).links.filter(link => link.impacted);
+  assert.deepEqual(new Set(impacted.map(link => link.id)), expectedImpact);
 });

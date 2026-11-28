@@ -44,10 +44,16 @@
         <label id="filter-expr-label" for="filter-expr">Filter:</label>
         <input id="filter-expr" type="text" placeholder="* Experimental *">
       </div>
+      <div id="graph-select-control" class="control-row" hidden>
+        <label for="graph-select">Graph:</label>
+        <select id="graph-select"></select>
+      </div>
       <div id="graph-engine-control" class="control-row">
         <label for="graph-engine">Graph engine:</label>
         <select id="graph-engine"></select>
       </div>
+      <details id="input-diagnostics" hidden><summary>Graph input messages</summary><pre></pre></details>
+      <details id="graph-inspector" hidden><summary>Graph details</summary><pre></pre></details>
     </div>
     <h3>Paths Shown</h3>
     <div id="paths_doc_content"></div>

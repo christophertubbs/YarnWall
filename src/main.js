@@ -1,867 +1,383 @@
 import './style.css';
-import default_data from './assets/default_data.json';
+import splashUrl from './assets/YarnWall.jpg';
 
-import * as d3 from 'd3';
-import { getEffectiveStyle, applyAttributes } from './styles.js';
-import { createLegend } from './legend.js';
-import { createEmptySourceData, mergeSourceData } from './data.js';
-import { applyNodeFilters, buildTypeFilters, getAllNodeTypes, liquidEngine } from './filters.js';
-import { createGraphController } from './graph-controller.js';
-import { graphEngines } from './graph-engines.js';
-import { initializePathsPanel } from './paths-panel.js';
-import { createViewHistory } from './view-history.js';
-import { loadDefaultSourceData } from './default-data.js';
+import {select} from 'd3';
+
+import {parseDocument} from './data.js';
+import {loadDefaultSourceData, loadGraphDocument} from './default-data.js';
+import {applyNodeFilters, buildTypeFilters, liquidEngine} from './filters.js';
+import {createGraphController} from './graph-controller.js';
+import {graphEngines} from './graph-engines.js';
+import {prepareGraph} from './graph-view.js';
+import {createLegend} from './legend.js';
+import {writePathSidebar} from './path-sidebar.js';
+import {initializePathsPanel} from './paths-panel.js';
+import {createViewHistory} from './view-history.js';
 
 const graphController = createGraphController(graphEngines);
 const viewHistory = createViewHistory();
-initializePathsPanel(document.getElementById('paths-overlay'));
-
-let nodeFiltersCurrent = [];
+const splash = document.getElementById('splash');
+const splashText = document.getElementById('splash-text');
+const defaultButton = document.getElementById('btn-default-data');
+const graphControl = document.getElementById('graph-select-control');
+const graphSelect = document.getElementById('graph-select');
+const engineSelect = document.getElementById('graph-engine');
+const filterInput = document.getElementById('filter-expr');
+const backButton = document.getElementById('btn-back');
+const pathContainer = document.getElementById('paths_doc_content');
+const diagnostics = document.getElementById('input-diagnostics');
+const inspector = document.getElementById('graph-inspector');
+const legend = select('#legend');
+const documents = [];
+const graphs = [];
+const impactByGraph = new Map();
+let graphIndex = 0;
 let activeFilterExpression = '';
-// Node types hidden via the legend. Legend filters and the text filter replace each other.
 let hiddenTypes = new Set();
+let filterTimer;
+let dataRevision = 0;
+let emptyMessage = 'Drop JSON graph files here';
+const gasRequest = window.gasRequestParams || null;
+const requestOptions = gasRequest ? {headers: gasRequest._gasHeaders} : undefined;
+
+initializePathsPanel(document.getElementById('paths-overlay'));
+document.getElementById('splash-logo').src = splashUrl;
 
 /**
- * Generate default paths for nodes based on implied and meta links.
- * 
- * Currently uses a naive method of simply creating 2-link paths for each implied or meta link.
- * 
- * @param {*} links_meta 
- * @param {*} links_implied_arr 
- * @returns An array of path objects
+ * Shows loading, an empty graph, or a recoverable renderer failure.
+ * @param {string} message - Text to display in the splash area.
+ * @param {boolean} [offerDefault=false] - Whether to show the sample action.
  */
-function generateDefaultPathsForNodes(links_meta, links_implied_arr) {
-  const defaultPaths = {};
-  const allNodes = new Set();
-  for (const [source, target] of links_implied_arr) {
-    let linkId = `${source}>${target}`;
-    defaultPaths[linkId] = {
-      name: linkId,
-      path: [source, target],
-      paths_resolved: [[source, target]],
-      unlisted: true
-    };
-  }
-  for (const {link: [source, target]} of links_meta) {
-    let linkId = `${source}>${target}`;
-    defaultPaths[linkId] = {
-      name: linkId,
-      path: [source, target],
-      paths_resolved: [[source, target]],
-      unlisted: true
-    };
-  }
-  return defaultPaths;
+function showSplash(message, offerDefault = false) {
+  splash.hidden = false;
+  splashText.textContent = message;
+  defaultButton.hidden = !offerDefault;
 }
-
-function prepareData(source_data, anchor){
-  const nodes_arr = source_data.nodes_array;
-  const all_paths = source_data.paths;
-  const links_implied_arr = source_data.links_implied;
-  const links_meta = source_data.links_meta;
-
-  let paths = JSON.parse(JSON.stringify(all_paths));
-
-  // If there are no paths, this is a special case of a probably automatically 
-  // generated network with only implied links or links defined as links_meta.
-  if (Object.keys(paths).length === 0) {
-    paths = generateDefaultPathsForNodes(links_meta, links_implied_arr);
-  }
-  
-  // Convert the implied links array into a dictionary for quick lookup, with the second element as the key, and an array of first elements as the value.
-  let links_implied_dict = {};
-  for (const [source, target] of links_implied_arr) {
-    if (!links_implied_dict[target]) {
-      links_implied_dict[target] = [];
-    }
-    links_implied_dict[target].push(source);
-  }
-  // Also create the reverse lookup dictionary for quick access from source to targets.
-  let links_implied_reverse_dict = {};
-  for (const [source, target] of links_implied_arr) {
-    if (!links_implied_reverse_dict[source]) {
-      links_implied_reverse_dict[source] = [];
-    }
-    links_implied_reverse_dict[source].push(target);
-  }
-  // console.log(links_implied_reverse_dict);
-
-  for(let k in paths) {
-    paths[k]['paths_resolved'] = [paths[k].path];
-
-    paths[k]['paths_resolved'] = paths[k]['paths_resolved'].reduce((accumulator, path) => {
-      // Each path may contain array elements, which represent multiple possible nodes at that position in the path.
-      // Expand paths with array elements into multiple paths with single elements.
-      function expandPath(path) {
-        const result = [];
-        function helper(currentPath, index) {
-          if (index === path.length) {
-            result.push(currentPath);
-            return;
-          }
-          const element = path[index];
-          if (Array.isArray(element)) {
-            for (const e of element) {
-              helper([...currentPath, e], index + 1);
-            }
-          } else {
-            helper([...currentPath, element], index + 1);
-          }
-        }
-        helper([], 0);
-        return result;
-      }
-      return accumulator.concat(expandPath(path));
-    }, []);
-    // console.log(JSON.stringify(paths[k]['paths_resolved'], null, 2));
-  }
-
-  // For only the first or last element in a resolved path, the element may be an object with an "path_id" property--this 
-  // indicates that the element is a reference to another path. All resolved paths for the path identified by that ID
-  // should be appended to the beginning or end of that resolved path--this may result in multiple expanded paths.
-  // Resolve path_id references recursively (a referenced path may itself start/end with a path_id).
-  // Paths currently being resolved are tracked to guard against circular references.
-  const base_resolved = {};
-  for (const k in paths) base_resolved[k] = paths[k]['paths_resolved'];
-  const resolved_cache = {};
-  const isRef = el => el && typeof el === 'object' && !Array.isArray(el) && el.path_id;
-
-  function resolvePathId(id, stack) {
-    if (resolved_cache[id]) return resolved_cache[id];
-    if (!base_resolved[id] || stack.has(id)) return [];
-    const nextStack = new Set(stack).add(id);
-    const out = [];
-    for (const path of base_resolved[id]) {
-      if (path.length === 0) continue;
-      let variants = [path];
-      // Expand the first element, then the last element (the last may be the same element for length-1 paths, handled by the first).
-      if (isRef(path[0])) {
-        variants = resolvePathId(path[0].path_id, nextStack).map(ref => [...ref, ...path.slice(1)]);
-      }
-      const expanded = [];
-      for (const v of variants) {
-        const last = v[v.length - 1];
-        if (v.length > 1 && isRef(last)) {
-          for (const ref of resolvePathId(last.path_id, nextStack)) {
-            expanded.push([...v.slice(0, -1), ...ref]);
-          }
-        } else {
-          expanded.push(v);
-        }
-      }
-      out.push(...expanded);
-    }
-    // Only cache results that were not truncated by a cycle guard at a nested level.
-    if (stack.size === 0) resolved_cache[id] = out;
-    return out;
-  }
-
-  for (const k in paths) {
-    paths[k]['paths_resolved'] = resolvePathId(k, new Set());
-  }
-
-
-
-  if (anchor) {
-    // Edge case: if the anchor is an implied node, relevant paths will be excluded. Recursively derive a list of possible implied nodes to include in the filtering.
-    let anchors = new Set();
-    function addImpliedNodes(node, resultset) {
-      if (links_implied_reverse_dict[node]) {
-        for (const source of links_implied_reverse_dict[node]) {
-          if (!resultset.has(source)) {
-            resultset.add(source);
-            addImpliedNodes(source, resultset);
-          }
-        }
-      }
-    }
-
-    anchors.add(anchor);
-    addImpliedNodes(anchor, anchors);
-    // console.log(anchors);
-
-    // TODO: This is a very restrictive and incomplete way of filtering paths, but general tree traversal further below is too broad
-    //       as it picks up completely unrelated paths for a given node. Need better solutions.
-    // limit paths to paths that include any string IDs in the anchors set.
-    for (let k in paths) {
-      paths[k]['paths_resolved'] = paths[k]['paths_resolved'].filter(path => {
-        return path.some(element => {
-          if (Array.isArray(element)) {
-            return element.some(e => anchors.has(e));
-          } else {
-            return anchors.has(element);
-          }
-        });
-      });
-      if (paths[k]['paths_resolved'].length === 0) {
-        delete paths[k];
-      }
-    }
-  }
-
-
-
-  // Loop through paths and create links for each consecutive pair of elements
-  // If an element in the path is an array, create links for each element in the array to the paired element.
-  // If both elements in the consecutive pair are arrays, raise an error.
-  // Only add the pair if it does not already exist in links_arr.
-  let links_arr_filtered = [];
-  for(let k in paths) {
-
-    for (const path of paths[k]['paths_resolved']) {
-      for (let i = 0; i < path.length - 1; i++) {
-        const current = path[i];
-        const next = path[i + 1];
-        let new_links = [];
-        if (Array.isArray(current) && Array.isArray(next)) {
-          throw new Error("Both elements in the consecutive pair are arrays.");
-        } else if (Array.isArray(current)) {
-          for (const c of current) {
-            new_links.push([c, next]);
-          }
-        } else if (Array.isArray(next)) {
-          for (const n of next) {
-            new_links.push([current, n]);
-          }
-        } else {
-          new_links.push([current, next]);
-        }
-        for (const link of new_links) {
-          if (!links_arr_filtered.some(existing => existing[0] === link[0] && existing[1] === link[1])) {
-            links_arr_filtered.push(link);
-          }
-        }
-      }
-    }
-  }
-
-  // Recursively add implied links for all links in the filtered array.
-  let link_nodes_filtered = new Set(links_arr_filtered.flat());
-  let added;
-  do {
-    added = false;
-    //FIXME: This is not catching implied links to the root node of the path!
-    for (const target of link_nodes_filtered) {
-      if (links_implied_dict[target]) {
-        // console.log(`Adding implied links for target: ${target}`);
-        for (const implied_source of links_implied_dict[target]) {
-          const implied_link = [implied_source, target];
-          if (!links_arr_filtered.some(existing => existing[0] === implied_link[0] && existing[1] === implied_link[1])) {
-            links_arr_filtered.push(implied_link);
-            added = true;
-          }
-        }
-      }
-    }
-  } while (added);
-
-  let nodes = nodes_arr.map(d => ({id: d[0], type: d[1], name: d[2] || d[0] }));
-  let links = links_arr_filtered.map(d => ({source: d[0], target: d[1], type: d[2] || "default"}));
-
-  // Convert the links_meta array into a dictionary for quick lookup.
-  let links_meta_dict = {};
-  for (const {link, type} of links_meta) {
-    const key = `${link[0]}>${link[1]}`;
-    links_meta_dict[key] = {type};
-  }
-
-  links = links.map(d => ({...d, type: links_meta_dict[`${d.source}>${d.target}`]?.type || d.type}));
-
-  // Nodes referenced only by links are materialized as type 'unknown' so filters can act on them.
-  const knownIds = new Set(nodes.map(n => n.id));
-  for (const l of links) {
-    for (const id of [l.source, l.target]) {
-      if (!knownIds.has(id)) {
-        knownIds.add(id);
-        nodes.push({id, type: 'unknown', name: id});
-      }
-    }
-  }
-
-  let data = {
-    nodes: nodes,
-    links: links,
-    paths: paths,
-    style: source_data.style || {}
-  };
-
-
-  //TODO: This works, but produces too broad results, as crossing paths of completely unrelated nodes are included.
-  // If an anchor is present, traverse the links graph in two directions (upstream and downstream) and include only
-  // paths that include the anchor in the links object...
-  // function filterLinksByAnchor(anchor, links) {
-  //   if (!anchor) return links;
-  //   const filtered = [];
-  //   const visited = new Set();
-
-  //   function traverseUp(node) {
-  //     for (const link of links) {
-  //       if (link.target === node && !visited.has(`${link.source}>${link.target}`)) {
-  //         visited.add(`${link.source}>${link.target}`);
-  //         filtered.push(link);
-  //         traverseUp(link.source);
-  //       }
-  //     }
-  //   }
-
-  //   function traverseDown(node) {
-  //     for (const link of links) {
-  //       if (link.source === node && !visited.has(`${link.source}>${link.target}`)) {
-  //         visited.add(`${link.source}>${link.target}`);
-  //         filtered.push(link);
-  //         traverseDown(link.target);
-  //       }
-  //     }
-  //   }
-
-  //   traverseUp(anchor);
-  //   traverseDown(anchor);
-  //   return filtered;
-  // }
-  // links = filterLinksByAnchor(anchor, links);
-
-  return data;
-}
-
-function writeDocSidebar(prepared_data, all_paths, anchor) {
-  let paths = prepared_data.paths;
-  let nodes = prepared_data.nodes;
-  // Write Doc sidebar
-
-  let nodes_dict = Object.fromEntries(nodes.map(d => [d.id, d]));
-  const impacted_keys = new Set(prepared_data.links.filter(l => l.impacted).map(l => `${l.source}>${l.target}`));
-  const reach = prepared_data.impacted_reach || new Set();
-
-  // Node IDs at the start or end of a path element (a node ID, or a reference to another path).
-  function edgeNodes(element, atEnd, seen = new Set()) {
-    if (typeof element === 'string') return [element];
-    if (!element?.path_id || seen.has(element.path_id)) return [];
-    const ref = all_paths[element.path_id]?.path;
-    if (!ref?.length) return [];
-    const next = new Set(seen).add(element.path_id);
-    const edge = atEnd ? ref[ref.length - 1] : ref[0];
-    return (Array.isArray(edge) ? edge : [edge]).flatMap(e => edgeNodes(e, atEnd, next));
-  }
-
-  const pathsDoc = document.getElementById('paths_doc_content');
-  pathsDoc.innerHTML = '';
-  for(let k in paths) {
-    const path = paths[k];
-    if (path.unlisted) continue;
-    const div = document.createElement('div');
-    const h4 = document.createElement('h4');
-    h4.innerText = paths[k].name || k;
-    div.appendChild(h4);
-    if('comment' in path) {
-      const comment = document.createElement('p');
-      comment.className = 'comment';
-      comment.innerText = path.comment;
-      div.appendChild(comment);
-    }
-    const pathDiv = document.createElement('div');
-    pathDiv.className = 'path';
-
-    // `incoming` is the list of {node, reached} ends preceding this path; `reached` means an impacted node
-    // (or one downstream of it via implied links) appears earlier on the path being drawn.
-    // Returns the {node, reached} ends of this path.
-    function printPath(path, parentElement, incoming = []) {
-      let prevEnds = incoming;
-      let linkaLast = null;
-      for (let link of path.path) {
-        const linkDiv = document.createElement('div');
-        linkDiv.className = 'link';
-        parentElement.appendChild(linkDiv);
-        if(!Array.isArray(link)){
-          link = [link];
-        }
-        const currentEnds = [];
-        for(const sublink of link){
-          let subDiv = document.createElement('div');
-          subDiv.className = 'subpath';
-          // The arrow into this element is its ::before; flag it only if the impacted node is already on this path.
-          const starts = edgeNodes(sublink, false);
-          if (prevEnds.some(p => p.reached && starts.some(s => impacted_keys.has(`${p.node}>${s}`)))) {
-            subDiv.classList.add('impacted');
-            if(linkaLast) linkaLast.classList.add('impacted');
-          }
-          linkDiv.appendChild(subDiv);
-          if(typeof sublink == 'string'){
-            let nodeName = nodes_dict[sublink]?.name || sublink;
-            let linka = document.createElement('a');
-            linka.href = `#${sublink}`;
-            const node = nodes_dict[sublink] || {type: 'unknown'};
-            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-            svg.setAttribute('viewBox', '0 0 16 16');
-            svg.setAttribute('style', 'width: 16px; height: 16px;');
-            const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-            const iconStyle = getEffectiveStyle(prepared_data.style, 'node', node.type);
-            const userNodeStyles = prepared_data.style?.node || {};
-            if (userNodeStyles["*"]?.r === undefined && userNodeStyles[node.type]?.r === undefined) {
-              iconStyle.r = 4;
-            }
-            applyAttributes(d3.select(circle), {
-              cx: 8,
-              cy: 8,
-              ...iconStyle
-            });
-            svg.appendChild(circle);
-            linka.appendChild(svg);
-            linka.appendChild(document.createTextNode(` ${nodeName}`));
-            subDiv.appendChild(linka);
-            linka.addEventListener("click", (event) => {
-              if (event.ctrlKey || event.metaKey) {
-                event.preventDefault();
-                prepared_data.nodes.filter(node => node.id === sublink).forEach(node => node.impacted = !node.impacted);
-                computeImpactedLinks(prepared_data, source_data.links_implied);
-                applyNodeFilters(prepared_data, nodeFiltersCurrent, true);
-                graphController.updateImpacted();
-                writeDocSidebar(prepared_data, all_paths, anchor);
-              }
-            });
-
-            linkaLast = linka;
-            currentEnds.push({node: sublink, reached: prevEnds.some(p => p.reached) || reach.has(sublink)});
-          } else {
-            currentEnds.push(...printPath(all_paths[sublink.path_id], subDiv, prevEnds)); //NOTE: Goes back to the main/all paths data!
-          }
-        }
-        prevEnds = currentEnds;
-      }
-      return prevEnds;
-    }
-    
-    printPath(path, pathDiv);
-
-    // let links = prepared_data.links.filter(link => pathLinks.some(pl => pl[0] === link.source && pl[1] === link.target));
-    const hoveredLinks = path.paths_resolved.reduce((acc, resolvedPath) => {
-      for (let i = 0; i < resolvedPath.length - 1; i++) {
-        acc.push([resolvedPath[i], resolvedPath[i + 1]]);
-      }
-      return acc;
-    }, []);
-    if(hoveredLinks.length === 0) return [];
-    let links = prepared_data.links.filter(link => hoveredLinks.some(([source, target]) => source === link.source && target === link.target));
-    
-    pathDiv.onmouseenter = () => ((links) =>{
-      for (const link of links) {
-        link.hovered = true;
-      }
-      graphController.updateHovered();
-    })(links);
-    pathDiv.onmouseleave = () => ((links) => {
-      for (const link of links) {
-        link.hovered = false;
-      }
-      graphController.updateHovered();
-    })(links);
-
-    div.appendChild(pathDiv);
-    pathsDoc.appendChild(div);
-  }
-
-}
-
-// Recomputes the `impacted` flag on every link in prepared_data from the `impacted` flags on its nodes.
-// A link is impacted if it follows an impacted node (or a node reachable from one via implied links) in a
-// resolved path, or if it is itself an implied link traversed downstream of an impacted node.
-function computeImpactedLinks(prepared_data, links_implied) {
-  const { nodes, links, paths } = prepared_data;
-
-  const implied_by_source = {};
-  for (const [source, target] of links_implied || []) {
-    (implied_by_source[source] ||= []).push(target);
-  }
-
-  // Impacted nodes plus everything downstream of them via implied links.
-  const flagged = new Set(nodes.filter(n => n.impacted).map(n => n.id));
-  const impacted_keys = new Set();
-  const queue = [...flagged];
-  while (queue.length) {
-    const node = queue.shift();
-    for (const target of implied_by_source[node] || []) {
-      impacted_keys.add(`${node}>${target}`);
-      if (!flagged.has(target)) {
-        flagged.add(target);
-        queue.push(target);
-      }
-    }
-  }
-
-  for (const k in paths) {
-    for (const path of paths[k].paths_resolved) {
-      const start = path.findIndex(e => flagged.has(e));
-      if (start === -1) continue;
-      for (let i = start; i < path.length - 1; i++) {
-        if (typeof path[i] === 'string' && typeof path[i + 1] === 'string') {
-          impacted_keys.add(`${path[i]}>${path[i + 1]}`);
-        }
-      }
-    }
-  }
-
-  for (const link of links) {
-    link.impacted = impacted_keys.has(`${link.source}>${link.target}`);
-  }
-  prepared_data.impacted_reach = flagged;
-}
-
 
 /**
- * Mounts the selected graph engine with application-owned node interactions.
- * @param {Object} prepared_data - Prepared graph before simulation mutation.
- * @param {Object} all_paths - Source paths used by the sidebar.
- * @param {string} anchor - Selected node ID, or an empty string.
- * @returns {void}
+ * Reports load errors and recoverable style diagnostics without replacing an active graph.
+ * @param {string[]} messages - Current import diagnostics.
  */
-function renderChart(prepared_data, all_paths, anchor) {
+function showDiagnostics(messages) {
+  diagnostics.hidden = messages.length === 0;
+  diagnostics.querySelector('summary').textContent = `Graph input messages (${messages.length})`;
+  diagnostics.querySelector('pre').textContent = messages.join('\n');
+  for (const message of messages) console.warn(message);
+}
+
+/**
+ * Reads a node ID from a link, retaining exact punctuation and empty IDs.
+ * @returns {string|null} The focused node ID or null.
+ */
+function readAnchor() {
+  const hash = window.location.hash.slice(1);
+  if (hash === '') return null;
+  try {
+    if (hash.startsWith('node=')) {
+      const id = JSON.parse(decodeURIComponent(hash.slice(5)));
+      return typeof id === 'string' ? id : null;
+    }
+    const graph = graphs[graphIndex];
+    return graph?.nodesById.has(hash) ? hash : decodeURIComponent(hash);
+  } catch {
+    return hash;
+  }
+}
+
+/**
+ * Returns a URL fragment for a navigation target or the complete graph.
+ * @param {string|null} id - Focused node identifier or null.
+ * @returns {string} URL fragment including its hash when a node is selected.
+ */
+function nodeHref(id) {
+  if (id === null) return '';
+  // Keep ordinary deep links readable. JSON quoting preserves lone surrogates and empty IDs.
+  if (/^[a-zA-Z0-9_.:~/-]+$/.test(id)) return `#${id}`;
+  return `#node=${encodeURIComponent(JSON.stringify(id))}`;
+}
+
+/**
+ * Sets the anchor without a second hashchange during an application-owned navigation.
+ * @param {string|null} id - Node to focus, or null for the complete graph.
+ */
+function replaceAnchor(id) {
+  const url = new URL(window.location.href);
+  url.hash = nodeHref(id);
+  window.history.replaceState(window.history.state, '', url);
+}
+
+/**
+ * Cancels any draft and restores the filter controls for a content view.
+ * @param {string} [expression] - Previously applied Liquid expression.
+ * @param {Iterable<string>} [types] - Legend categories to hide.
+ */
+function restoreFilters(expression = '', types = []) {
+  clearTimeout(filterTimer);
+  delete filterInput.dataset.yarnwall_filter_invalid;
+  activeFilterExpression = expression;
+  filterInput.value = expression;
+  hiddenTypes = new Set(types);
+}
+
+/**
+ * Updates the optional inspector with source records, serializing only when opened.
+ * @param {object|undefined} graph - Indexed graph for the view.
+ * @param {string|null} anchor - Current node focus.
+ */
+function writeInspector(graph, anchor) {
+  const selected = graph?.nodesById.get(anchor);
+  const data = selected
+    ? {id: selected.id, label: selected.label, metadata: selected.metadata, relationship: selected.relationship}
+    : graph && {id: graph.graph.id, label: graph.graph.label, type: graph.graph.type,
+      directed: graph.graph.directed ?? true, metadata: graph.graph.metadata};
+  inspector.hidden = !data;
+  inspector.querySelector('summary').textContent = selected ? 'Selected node details' : 'Graph details';
   /**
-   * Navigates to a node or toggles its impact using the same rules in every engine.
-   * @param {MouseEvent} event - Node click event.
+   * Prints the current record on demand to avoid serializing metadata on each redraw.
+   * @returns {void} Updates the inspector text in place.
+   */
+  function display() {
+    inspector.querySelector('pre').textContent = inspector.open && data ? JSON.stringify(data, null, 2) : '';
+  }
+  inspector.ontoggle = display;
+  display();
+}
+
+/**
+ * Builds and mounts a view for the selected graph and its current navigation state.
+ * @param {string|null} [anchor] - Current node focus, defaulting to the URL.
+ */
+function renderYarnWall(anchor = readAnchor()) {
+  viewHistory.visit({anchor, graphIndex, filterExpression: activeFilterExpression, hiddenTypes: [...hiddenTypes]});
+  backButton.disabled = !viewHistory.canGoBack();
+  const graph = graphs[graphIndex];
+  graphSelect.value = String(graphIndex);
+  writeInspector(graph, anchor);
+  if (!graph || graph.nodes.length === 0) {
+    graphController.clear();
+    legend.selectAll('*').remove();
+    pathContainer.replaceChildren();
+    showSplash(graph ? 'This graph has no nodes.' : emptyMessage, true);
+    return;
+  }
+  splash.hidden = true;
+  if (!impactByGraph.has(graph)) impactByGraph.set(graph, new Set());
+  const impacted = impactByGraph.get(graph);
+  const allTypes = [...graph.legend.keys()];
+  const filters = activeFilterExpression ? [activeFilterExpression] : buildTypeFilters(allTypes, hiddenTypes);
+
+  /**
+   * Returns the filtered application view before either renderer mutates its copies.
+   * @returns {object} Prepared nodes, relationship segments, and paths.
+   */
+  function prepare() {
+    const prepared = prepareGraph(graph, anchor, impacted);
+    applyNodeFilters(prepared, filters);
+    return prepared;
+  }
+  const prepared = prepare();
+
+  /**
+   * Handles navigation and impact from either renderer and from sidebar node links.
+   * @param {MouseEvent} event - Native click event.
    * @param {import('./graph-controller.js').GraphNode} node - Clicked graph node.
-   * @returns {void}
    */
   function onNodeClick(event, node) {
     if (event.ctrlKey || event.metaKey) {
       event.preventDefault();
-      let preparedNode = prepared_data.nodes.find(n => n.id === node.id);
-      if (!preparedNode) {
-        preparedNode = {id: node.id, type: node.type, name: node.name};
-        prepared_data.nodes.push(preparedNode);
-      }
-      preparedNode.impacted = !preparedNode.impacted;
-      computeImpactedLinks(prepared_data, source_data.links_implied);
-      applyNodeFilters(prepared_data, nodeFiltersCurrent, true);
+      if (!impacted.delete(node.id)) impacted.add(node.id);
+      const updated = prepare();
+      Object.assign(prepared, updated);
       graphController.updateImpacted();
-      writeDocSidebar(prepared_data, all_paths, anchor);
+      graphController.updateHovered();
+      writeSidebar();
       return;
     }
-    location.hash = node.id;
+    if (event.currentTarget instanceof HTMLAnchorElement) return;
+    window.location.hash = nodeHref(node.id);
   }
 
-  graphController.render({container: document.body, preparedData: prepared_data, anchor, onNodeClick});
-}
-
-// const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-
-async function loadData(searchParams){
-  if(!searchParams.has('input')){
-    console.log("No input specified in searchParams.");
-    return null;
+  /**
+   * Updates the sidebar against the currently mounted engine.
+   * @returns {void} Replaces the displayed paths.
+   */
+  function writeSidebar() {
+    writePathSidebar(pathContainer, graph, prepared, {
+      nodeHref, onNodeClick, updateHover: graphController.updateHovered
+    });
   }
 
-  let url = searchParams.get('input');
-  let headers = searchParams.has('_headers') ? JSON.parse(searchParams.get('_headers')) : {};
-
-  let seenFiles = new Set();
-  let loadedFiles = new Set();
-
-  let source_data = createEmptySourceData();
-
-  async function innerLoad(url, source_data) {
-    // console.log(`headers: ${JSON.stringify(headers)}`)
-    const opts = { headers: headers || {} };
-
-    const base = new URL(url, window.location.href);
-    seenFiles.add(base.href);
-    updateSplashLoadingText(seenFiles.size, loadedFiles.size);
-
-    // await sleep(2000);
-    const response = await fetch(url, opts);
-    const data = await response.json();
-
-    mergeSourceData(source_data, data);
-
-    loadedFiles.add(base.href);
-
-    updateSplashLoadingText(seenFiles.size, loadedFiles.size);
-
-    if ('files' in data) {
-      let filesToLoad = data.files.filter(file => !seenFiles.has(file));
-      // filesToLoad.forEach(file => seenFiles.add(file));
-
-      // Load all files in parallel...
-      await Promise.all(filesToLoad.map(async file => {
-        let resolvedUrl = new URL(file, base).href;
-        return await innerLoad(resolvedUrl, source_data); 
-      }));
-    }
-
-  }
-  
-  await innerLoad(url, source_data);
-  return source_data;
-}
-
-function sourceDataToClipboard() {
-  navigator.clipboard.writeText(source_data_json);
-}
-
-// Tracks whether Ctrl/Cmd is held, so the graph can signal that a click will toggle "impacted".
-// The graph element is recreated on every render, so the state is reapplied after each one.
-/**
- * Keeps the active engine's modifier cue in sync across graph replacements.
- * @param {boolean} held - Whether Ctrl/Cmd is held.
- * @returns {void}
- */
-function setWillImpact(held) {
-  graphController.setWillImpact(held);
-}
-
-window.addEventListener("keydown", e => setWillImpact(e.ctrlKey || e.metaKey));
-window.addEventListener("keyup", e => setWillImpact(e.ctrlKey || e.metaKey));
-window.addEventListener("blur", () => setWillImpact(false));
-
-
-// Splash screen handling
-const splash = document.getElementById("splash");
-const splashLogo = document.getElementById("splash-logo");
-const defaultDataButton = document.getElementById('btn-default-data');
-import splashUrl from './assets/YarnWall.jpg';
-
-/**
- * Displays startup/loading status and optionally offers the default dataset.
- * @param {boolean} [offerDefault=false] - Whether the empty-state action is available.
- * @returns {void}
- */
-function showSplash(offerDefault = false) {
-  splash.style.display = "block";
-  splashLogo.src = splashUrl;
-  defaultDataButton.hidden = !offerDefault;
-}
-function hideSplash() {
-  splash.style.display = "none";
-}
-function updateSplashLoadingText(numLoading, numLoaded) {
-  document.getElementById("splash-text").textContent = `Loaded ${numLoaded} of ${numLoading} files...`;
-  console.log(`Loaded ${numLoaded} of ${numLoading} files...`);
-}
-showSplash();
-
-
-let searchParams = new URLSearchParams(window.location.search);
-
-// Check for Google Apps Script parameter injection...
-if(window.gasRequestParams){
-  // console.log(`Getting input from requestParams: ${window.gasRequestParams}`);
-  let gasHeaders = window.gasRequestParams._gasHeaders;
-  delete window.gasRequestParams._gasHeaders;
-  searchParams = new URLSearchParams(window.gasRequestParams);
-  searchParams.set('_headers', JSON.stringify(gasHeaders));
-} else {
-  searchParams.delete('_headers'); // Prevent trying to use this outisde of GAS for some reason
-  // console.log(`Getting input from URL search parameters: ${searchParams.get('input')}`);
-}
-
-let source_data = default_data, source_data_json = JSON.stringify(default_data);
-let loadedData = await loadData(searchParams);
-if (loadedData) {
-  source_data = loadedData;
-  source_data_json = JSON.stringify(source_data);
-}
-hideSplash();
-
-let current_prepared = null;
-
-/**
- * Rebuilds prepared data and the selected engine while retaining impact by node ID.
- * @param {string} [anchor] - Node ID; defaults to the current URL hash.
- * @returns {void}
- */
-function renderYarnWall(anchor) {
-  if(!anchor){
-    anchor = window.location.hash.slice(1);
-  }
-  viewHistory.visit({anchor, filterExpression: activeFilterExpression, hiddenTypes: [...hiddenTypes]});
-  document.getElementById('btn-back').disabled = !viewHistory.canGoBack();
-  const impactedIds = new Set((current_prepared?.nodes || []).filter(n => n.impacted).map(n => n.id));
-  let prepared_data = prepareData(source_data, anchor);
-  current_prepared = prepared_data;
-  if (prepared_data.nodes.length === 0) {
-    // Nothing to draw: remove the chart and legend so the splash shows, prompting for files.
-    graphController.clear();
-    d3.select("#legend").selectAll("*").remove();
-    document.getElementById("splash-text").textContent = "Drop JSON graph files here";
-    showSplash(true);
-    writeDocSidebar(prepared_data, source_data.paths, anchor);
-    return;
-  }
-  hideSplash();
-  // Carry impacted flags over from the previous render, since prepareData rebuilds the structure.
-  for (const n of prepared_data.nodes) {
-    n.impacted = impactedIds.has(n.id);
-  }
-  computeImpactedLinks(prepared_data, source_data.links_implied);
-
-  const allTypes = getAllNodeTypes(
-    source_data.nodes_array,
-    prepared_data.nodes.some(n => n.type === 'unknown') || hiddenTypes.has('unknown')
-  );
-  applyNodeFilters(prepared_data, nodeFiltersCurrent, true);
   try {
-    renderChart(prepared_data, source_data.paths, anchor);
+    graphController.render({container: document.body, preparedData: prepared, anchor, onNodeClick});
   } catch (error) {
     console.error('Unable to start graph engine:', error);
-    document.getElementById('splash-text').textContent = 'Unable to start this graph engine. Choose another graph engine.';
-    showSplash();
+    showSplash('Unable to start this graph engine. Choose another graph engine.');
   }
-  createLegend(d3.select("#legend"), allTypes, prepared_data.style, {
+  createLegend(legend, graph.legend, {
     hiddenTypes,
     onToggle: type => {
       const next = new Set(hiddenTypes);
       if (!next.delete(type)) next.add(type);
-      hiddenTypes = next;
-      nodeFiltersCurrent = buildTypeFilters(allTypes, hiddenTypes);
-      activeFilterExpression = '';
-      const filterInput = document.getElementById("filter-expr");
-      filterInput.value = "";
-      delete filterInput.dataset.yarnwall_filter_invalid;
+      restoreFilters('', next);
       renderYarnWall();
     }
   });
-  writeDocSidebar(prepared_data, source_data.paths, anchor);
+  writeSidebar();
 }
-  
-const engineSelect = document.getElementById('graph-engine');
+
+/**
+ * Adds validated documents in load order and keeps their graph boundaries.
+ * @param {object[]} results - Validated documents or entries containing an error.
+ * @param {object} [options] - Import presentation behavior.
+ * @param {boolean} [options.selectAdded] - Select the first graph just added.
+ * @param {boolean} [options.initial] - Record this load as the startup view.
+ */
+function addDocuments(results, {selectAdded = false, initial = false} = {}) {
+  const nextIndex = graphs.length;
+  const messages = [];
+  for (const result of results) {
+    if (result.error) {
+      messages.push(result.error);
+      continue;
+    }
+    documents.push(result.document);
+    for (const graph of result.graphs) graphs.push(graph);
+    for (const warning of result.warnings) messages.push(warning);
+    dataRevision += 1;
+  }
+  showDiagnostics(messages);
+  if (initial && graphs.length === 0 && messages.length) emptyMessage = messages[0];
+  graphSelect.replaceChildren();
+  for (const [index, {graph}] of graphs.entries()) {
+    const option = document.createElement('option');
+    option.value = String(index);
+    const label = graph.label ?? graph.id;
+    option.textContent = label ? `${index + 1}. ${label}` : `Graph ${index + 1}`;
+    graphSelect.append(option);
+  }
+  graphControl.hidden = graphs.length < 2;
+  if (selectAdded && graphs.length > nextIndex) {
+    graphIndex = nextIndex;
+    restoreFilters();
+    replaceAnchor(null);
+  }
+  if (results.some(result => !result.error) || initial) renderYarnWall();
+  else if (!graphs.length) showSplash(messages[0], true);
+}
+
+/**
+ * Loads the sample on request, allowing dropped files to win a load race.
+ * @returns {Promise<void>} Resolves after the load and any redraw.
+ */
+async function useDefaultData() {
+  if (defaultButton.disabled) return;
+  const revision = dataRevision;
+  defaultButton.disabled = true;
+  defaultButton.textContent = 'Loading default data…';
+  showSplash('Loading default data…', true);
+  try {
+    const result = gasRequest?._gasDefaultInput
+      ? await loadGraphDocument(gasRequest._gasDefaultInput, requestOptions)
+      : await loadDefaultSourceData();
+    if (dataRevision === revision) addDocuments([result], {selectAdded: true});
+  } catch (error) {
+    if (dataRevision === revision) {
+      addDocuments([{error: `Could not load default data. ${error.message}`}]);
+    }
+  } finally {
+    defaultButton.disabled = false;
+    defaultButton.textContent = 'Use default data';
+  }
+}
+
+/**
+ * Loads an explicit input document or shows the empty startup view.
+ * @returns {Promise<void>} Resolves when the initial view is ready.
+ */
+async function initializeData() {
+  const parameters = new URLSearchParams(gasRequest || window.location.search);
+  if (!parameters.has('input')) {
+    showSplash(emptyMessage, true);
+    return;
+  }
+  showSplash('Loading graph…');
+  const revision = dataRevision;
+  try {
+    const result = await loadGraphDocument(parameters.get('input'), requestOptions);
+    if (dataRevision === revision) addDocuments([result], {initial: true});
+  } catch (error) {
+    if (dataRevision === revision) addDocuments([{error: error.message}], {initial: true});
+  }
+}
+
 for (const engine of graphEngines) {
   const option = document.createElement('option');
   option.value = engine.id;
   option.textContent = engine.label;
-  engineSelect.appendChild(option);
+  engineSelect.append(option);
 }
-engineSelect.value = graphEngines[0].id;
 
-/**
- * Rebuilds only when the user selects a different registered engine.
- * @param {Event} event - Engine selector change event.
- * @returns {void}
- */
-function changeGraphEngine(event) {
-  if (graphController.selectEngine(event.currentTarget.value)) renderYarnWall();
-}
-engineSelect.addEventListener('change', changeGraphEngine);
-
-renderYarnWall();
-
-// Redraw when the anchor element changes size
-// const resizeObserver = new ResizeObserver(() => {
-//   renderChart();
-// });
-// resizeObserver.observe(window.document.body);
-// console.log("setting hashchange listener");
-window.addEventListener("hashchange", function(){
-  renderYarnWall();
+engineSelect.addEventListener('change', () => {
+  if (graphController.selectEngine(engineSelect.value)) renderYarnWall();
 });
-
-/**
- * Restores a previous content selection while retaining the engine and panel state.
- * Pending filter drafts are cancelled so they cannot overwrite the restored view.
- * @returns {void}
- */
-function goBackView() {
+graphSelect.addEventListener('change', () => {
+  graphIndex = Number(graphSelect.value);
+  restoreFilters();
+  replaceAnchor(null);
+  renderYarnWall(null);
+});
+backButton.addEventListener('click', () => {
   const previous = viewHistory.back();
   if (!previous) return;
-  const filterInput = document.getElementById('filter-expr');
-  clearTimeout(filterInput.dataset.yarnwall_waiter);
-  delete filterInput.dataset.yarnwall_waiter;
-  delete filterInput.dataset.yarnwall_filter_invalid;
-  activeFilterExpression = previous.filterExpression;
-  filterInput.value = activeFilterExpression;
-  hiddenTypes = new Set(previous.hiddenTypes);
-  nodeFiltersCurrent = hiddenTypes.size > 0
-    ? buildTypeFilters(getAllNodeTypes(source_data.nodes_array, true), hiddenTypes)
-    : activeFilterExpression ? [activeFilterExpression] : [];
-
-  // replaceState avoids an extra hashchange/rebuild and keeps Back inside this app.
-  const url = new URL(window.location.href);
-  url.hash = previous.anchor;
-  window.history.replaceState(window.history.state, '', url);
+  graphIndex = previous.graphIndex;
+  restoreFilters(previous.filterExpression, previous.hiddenTypes);
+  replaceAnchor(previous.anchor);
   renderYarnWall(previous.anchor);
-}
-document.getElementById('btn-back').addEventListener('click', goBackView);
-
-/**
- * Loads the example on request without replacing data dropped while the request is pending.
- * Failed requests leave the start-screen button available for retry.
- * @returns {Promise<void>}
- */
-async function useDefaultData() {
-  if (defaultDataButton.disabled) return;
-  const startingData = source_data_json;
-  defaultDataButton.disabled = true;
-  defaultDataButton.textContent = 'Loading default data…';
-  document.getElementById('splash-text').textContent = 'Loading default data…';
+});
+defaultButton.addEventListener('click', () => useDefaultData());
+document.getElementById('btn-home').addEventListener('click', () => { window.location.hash = ''; });
+document.getElementById('btn-json-copy').addEventListener('click', async () => {
+  const data = documents.length === 1 ? documents[0] : {graphs: graphs.map(entry => entry.graph)};
   try {
-    const data = await loadDefaultSourceData();
-    if (source_data_json !== startingData) return;
-    mergeSourceData(source_data, data);
-    source_data_json = JSON.stringify(source_data);
-    renderYarnWall();
+    await navigator.clipboard.writeText(JSON.stringify(data));
   } catch (error) {
-    console.warn('Unable to load default data:', error);
-    if (source_data_json === startingData) {
-      document.getElementById('splash-text').textContent = 'Could not load default data. Try again or drop a JSON file.';
-      showSplash(true);
-    }
-  } finally {
-    defaultDataButton.disabled = false;
-    defaultDataButton.textContent = 'Use default data';
+    showDiagnostics([`Could not copy graph JSON. ${error.message}`]);
   }
-}
-defaultDataButton.addEventListener('click', useDefaultData);
-
-document.getElementById("btn-home").addEventListener("click", function(){
-  window.location.hash = "";
 });
-document.getElementById("btn-json-copy").addEventListener("click", function(){
-  navigator.clipboard.writeText(source_data_json);
-});
-document.getElementById("filter-expr").addEventListener("input", function(){
-  if (this.dataset.yarnwall_waiter) {
-    clearTimeout(this.dataset.yarnwall_waiter);
-  }
-  this.dataset.yarnwall_waiter = setTimeout(() => {
-    if (!this.value || this.value.trim() === "") {
-      delete this.dataset.yarnwall_filter_invalid;
-      nodeFiltersCurrent = [];
-      activeFilterExpression = '';
-      hiddenTypes = new Set();
-      renderYarnWall();
+filterInput.addEventListener('input', () => {
+  clearTimeout(filterTimer);
+  filterTimer = setTimeout(() => {
+    const expression = filterInput.value;
+    try {
+      if (expression.trim()) liquidEngine.evalValueSync(expression, {});
+    } catch (error) {
+      console.warn('Invalid filter expression:', error);
+      filterInput.dataset.yarnwall_filter_invalid = 'true';
       return;
     }
-    try {
-      liquidEngine.evalValueSync(this.value, {});
-    } catch(e) {
-      console.warn("Invalid filter expression:", e);
-      this.dataset.yarnwall_filter_invalid = "true";
-      return; // Stop further processing if the filter is invalid
-    }
-    nodeFiltersCurrent = [this.value];
-    activeFilterExpression = this.value;
-    hiddenTypes = new Set();
-    delete this.dataset.yarnwall_filter_invalid;
-    renderYarnWall(); // Redraw the chart with the updated filter
+    restoreFilters(expression.trim() ? expression : '');
+    renderYarnWall();
   }, 300);
 });
-
-// Dropping JSON files anywhere on the window merges them into the current data, as if listed in a "files" key.
-window.addEventListener("dragover", e => {
-  if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+window.addEventListener('hashchange', () => renderYarnWall());
+window.addEventListener('keydown', event => graphController.setWillImpact(event.ctrlKey || event.metaKey));
+window.addEventListener('keyup', event => graphController.setWillImpact(event.ctrlKey || event.metaKey));
+window.addEventListener('blur', () => graphController.setWillImpact(false));
+window.addEventListener('dragover', event => {
+  if (event.dataTransfer?.types?.includes('Files')) event.preventDefault();
 });
-window.addEventListener("drop", async e => {
-  e.preventDefault();
-  if (!e.dataTransfer?.files?.length) return;
-  const files = [...e.dataTransfer.files];
+window.addEventListener('drop', async event => {
+  event.preventDefault();
+  const files = [...(event.dataTransfer?.files ?? [])];
+  if (!files.length) return;
   const results = await Promise.all(files.map(async file => {
     try {
-      return JSON.parse(await file.text());
-    } catch (err) {
-      console.warn(`Skipping ${file.name}: not valid JSON`, err);
-      return null;
+      return parseDocument(await file.text(), file.name);
+    } catch (error) {
+      return {error: error.message};
     }
   }));
-  const parsed = results.filter(d => d && typeof d === 'object' && !Array.isArray(d));
-  if (parsed.length === 0) return;
-  for (const data of parsed) mergeSourceData(source_data, data);
-  source_data_json = JSON.stringify(source_data);
-  renderYarnWall();
+  addDocuments(results, {selectAdded: true});
 });
+
+await initializeData();

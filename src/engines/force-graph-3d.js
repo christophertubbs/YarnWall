@@ -2,8 +2,8 @@ import ForceGraph3D from '3d-force-graph';
 import { BackSide, Group, Mesh, MeshBasicMaterial, SphereGeometry } from 'three';
 import SpriteText from 'three-spritetext';
 
-import { getEffectiveStyle } from '../styles.js';
-import { copyGraphData, syncGraphFlag, linkStrength, linkDistance } from './graph-data.js';
+import {color} from 'd3';
+import {copyGraphData, syncGraphFlag, linkStrength, linkDistance, linkStyle, graphTooltip} from './graph-data.js';
 
 /**
  * @typedef {Object} NodeVisual
@@ -12,6 +12,34 @@ import { copyGraphData, syncGraphFlag, linkStrength, linkDistance } from './grap
  * @property {Mesh} outline - Back-facing shell providing the stroke/impact cue.
  * @property {SpriteText} label - Camera-facing text label.
  */
+
+/**
+ * Combines overall and paint-specific opacity.
+ * @param {object} style - Resolved appearance.
+ * @param {'fill'|'stroke'} kind - Paint attribute.
+ * @returns {number} Effective paint opacity.
+ */
+function opacity(style, kind) {
+  return Number(style.opacity ?? 1) * Number(style[`${kind}-opacity`] ?? 1);
+}
+
+/**
+ * Converts validated CSS paint to Three.js color and material opacity.
+ * @param {MeshBasicMaterial} material - Material on the current node.
+ * @param {string} value - Validated CSS color.
+ * @param {object} style - Resolved appearance.
+ * @param {'fill'|'stroke'} kind - Paint attribute.
+ */
+function setPaint(material, value, style, kind) {
+  const paint = color(value);
+  material.color.set(paint.formatHex());
+  material.opacity = paint.opacity * opacity(style, kind);
+  const transparent = material.opacity < 1;
+  if (material.transparent !== transparent) {
+    material.transparent = transparent;
+    material.needsUpdate = true;
+  }
+}
 
 /**
  * Mounts a WebGL force graph with the shared graph interaction and cleanup contract.
@@ -41,16 +69,16 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
    * @returns {void}
    */
   function styleNode(node, visual) {
-    const style = getEffectiveStyle(preparedData.style, 'node', node.type);
+    const style = node.style;
     const radius = Math.max(0, Number(node.hovered ? 6 : style.r) || 0);
     const strokeWidth = Math.max(0, Number(node.impacted ? 3 : style['stroke-width']) || 0);
     visual.sphere.scale.setScalar(radius);
     visual.sphere.visible = style.fill !== 'none' && radius > 0;
-    if (visual.sphere.visible) visual.sphere.material.color.set(style.fill);
+    if (visual.sphere.visible) setPaint(visual.sphere.material, style.fill, style, 'fill');
     visual.outline.scale.setScalar(radius + strokeWidth / 2);
     const stroke = node.impacted ? 'red' : style.stroke;
     visual.outline.visible = stroke !== 'none' && strokeWidth > 0;
-    if (visual.outline.visible) visual.outline.material.color.set(stroke);
+    if (visual.outline.visible) setPaint(visual.outline.material, stroke, style, 'stroke');
     visual.label.position.set(radius + strokeWidth + 3, 0, 0);
   }
 
@@ -92,7 +120,7 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
    */
   function nodeLabel(node) {
     const label = document.createElement('span');
-    label.textContent = node.name;
+    label.textContent = graphTooltip(node);
     return label;
   }
 
@@ -102,8 +130,11 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
    * @returns {string} Link and arrow color.
    */
   function linkColor(link) {
-    if (link.impacted) return 'red';
-    return getEffectiveStyle(preparedData.style, 'link', link.type).stroke;
+    const style = linkStyle(link);
+    const paint = color(style.stroke);
+    if (!paint) return 'rgba(0, 0, 0, 0)';
+    paint.opacity *= opacity(style, 'stroke');
+    return paint.formatRgb();
   }
 
   /**
@@ -112,8 +143,7 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
    * @returns {number} Nonnegative link width in scene units.
    */
   function linkWidth(link) {
-    const style = getEffectiveStyle(preparedData.style, 'link', link.type);
-    return Math.max(0, Number(link.hovered ? 3 : style['stroke-width']) || 0);
+    return Number(linkStyle(link)['stroke-width']);
   }
 
   /**
@@ -122,7 +152,7 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
    * @returns {boolean} Whether to draw the link.
    */
   function linkVisible(link) {
-    return linkColor(link) !== 'none' && linkWidth(link) > 0;
+    return linkStyle(link).stroke !== 'none' && linkWidth(link) > 0;
   }
 
   /**
@@ -131,7 +161,29 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
    * @returns {number} Arrow length, or zero to omit it.
    */
   function arrowLength(link) {
-    return getEffectiveStyle(preparedData.style, 'link', link.type)['marker-end'] ? 5 : 0;
+    return link.directed && linkStyle(link)['marker-end'] && linkVisible(link) ? 10 : 0;
+  }
+
+  /**
+   * Accounts for Three ForceGraph's arrow opacity multiplier.
+   * @param {import('../graph-controller.js').GraphLink} link - Directed link.
+   * @returns {string} Arrow color including effective alpha.
+   */
+  function arrowColor(link) {
+    const paint = color(linkColor(link));
+    paint.opacity /= 3;
+    return paint.formatRgb();
+  }
+
+  /**
+   * Separates parallel edges and supplies nonzero radii for self-loops.
+   * @param {object} link - Simulation link with parallel routing information.
+   * @returns {number} Curvature for the 3D engine.
+   */
+  function linkCurvature(link) {
+    if (link.source === link.target) return 0.6 + 0.2 * link.parallel;
+    if (link.parallelCount < 2) return 0;
+    return (0.2 + 0.15 * link.parallel) * link.orientation;
   }
 
   /**
@@ -178,7 +230,8 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
       const visual = visuals.get(node.id);
       if (visual) styleNode(node, visual);
     }
-    graph.linkColor(linkColor).linkWidth(linkWidth).linkDirectionalArrowColor(linkColor);
+    graph.linkColor(linkColor).linkWidth(linkWidth).linkVisibility(linkVisible)
+      .linkDirectionalArrowLength(arrowLength).linkDirectionalArrowColor(arrowColor);
   }
 
   /**
@@ -233,12 +286,15 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
       .showNavInfo(true)
       .nodeThreeObject(createNodeObject)
       .nodeLabel(nodeLabel)
+      .linkLabel(nodeLabel)
       .linkColor(linkColor)
+      .linkCurvature(linkCurvature)
+      .linkCurveRotation(d => d.parallel * Math.PI / 4)
       .linkWidth(linkWidth)
       .linkVisibility(linkVisible)
       .linkOpacity(1)
       .linkDirectionalArrowLength(arrowLength)
-      .linkDirectionalArrowColor(linkColor)
+      .linkDirectionalArrowColor(arrowColor)
       .linkDirectionalArrowRelPos(1)
       .onNodeClick(handleNodeClick)
       .warmupTicks(60)
