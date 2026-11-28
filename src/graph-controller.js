@@ -28,12 +28,17 @@
  * @property {string|null} anchor - Selected node ID or null.
  * @property {(event: MouseEvent, node: GraphNode) => void} onNodeClick
  *   Application-owned navigation and impact handling.
+ * @property {'orbit'|'fly'} [cameraMode] - Initial 3D camera controls.
+ * @property {boolean} [showParticles] - Whether to animate directional link particles.
+ * @property {() => void} [onCameraMove] - Prepares the viewport for camera navigation.
  *
  * @typedef {Object} GraphInstance
  * @property {() => void} destroy - Stop timers, release resources, and remove graph DOM.
  * @property {() => void} updateImpacted - Refresh impact from prepared data in place.
  * @property {() => void} updateHovered - Refresh hover from prepared data in place.
  * @property {(direction: 'downstream'|'upstream') => void} [setHoverDirection] - Change the node hover traversal.
+ * @property {() => void} [fitToScreen] - Frame the current view.
+ * @property {(visible: boolean) => void} [setParticles] - Toggle directional link particles.
  * @property {(held: boolean) => void} setWillImpact - Update the modifier-key cue.
  *
  * @typedef {Object} GraphEngine
@@ -48,6 +53,8 @@
  * @property {() => void} updateImpacted - Delegate impact updates to the active graph.
  * @property {() => void} updateHovered - Delegate hover updates to the active graph.
  * @property {(direction: 'downstream'|'upstream') => void} setHoverDirection - Retain and apply the hover direction.
+ * @property {() => void} fitToScreen - Delegate camera framing to the active graph.
+ * @property {(visible: boolean) => void} setParticles - Delegate particle visibility to the active graph.
  * @property {(held: boolean) => void} setWillImpact - Retain and apply the modifier-key cue.
  */
 
@@ -129,6 +136,16 @@ export function createGraphController(engines) {
     activeGraph?.setHoverDirection?.(direction);
   }
 
+  /** Frames the active graph. */
+  function fitToScreen() {
+    activeGraph?.fitToScreen?.();
+  }
+
+  /** @param {boolean} visible - Whether to animate directional particles. */
+  function setParticles(visible) {
+    activeGraph?.setParticles?.(visible);
+  }
+
   /**
    * Retains modifier state even while no graph is mounted.
    * @param {boolean} held - Whether Ctrl/Cmd is held.
@@ -139,5 +156,5 @@ export function createGraphController(engines) {
     activeGraph?.setWillImpact(held);
   }
 
-  return {selectEngine, render, clear, updateImpacted, updateHovered, setHoverDirection, setWillImpact};
+  return {selectEngine, render, clear, updateImpacted, updateHovered, setHoverDirection, fitToScreen, setParticles, setWillImpact};
 }

@@ -1,5 +1,5 @@
 import ForceGraph3D from '3d-force-graph';
-import { BackSide, Group, Mesh, MeshBasicMaterial, SphereGeometry } from 'three';
+import { BackSide, Group, Mesh, MeshBasicMaterial, SphereGeometry, Vector3 } from 'three';
 import SpriteText from 'three-spritetext';
 
 import {color} from 'd3';
@@ -47,7 +47,8 @@ function setPaint(material, value, style, kind) {
  * @param {import('../graph-controller.js').GraphRenderOptions} options - Shared engine inputs.
  * @returns {import('../graph-controller.js').GraphInstance} Updates and resource cleanup.
  */
-export function renderForceGraph3D({container, preparedData, anchor, onNodeClick}) {
+export function renderForceGraph3D({container, preparedData, anchor, onNodeClick,
+  cameraMode = 'orbit', showParticles = true, onCameraMove}) {
   const host = document.createElement('div');
   host.id = 'force-graph';
   host.className = 'force-graph-3d';
@@ -62,6 +63,7 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
   let destroyed = false;
   let cameraFitted = false;
   let layoutTicks = 0;
+  let particlesEnabled = showParticles;
 
   /**
    * Updates an existing node's size, colors, outline, and anchor label.
@@ -186,6 +188,11 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
     return paint.formatRgb();
   }
 
+  /** @param {import('../graph-controller.js').GraphLink} link - Link to animate. */
+  function particleCount(link) {
+    return particlesEnabled && link.directed && linkVisible(link) && color(linkColor(link)).opacity > 0 ? 2 : 0;
+  }
+
   /**
    * Separates parallel edges and supplies nonzero radii for self-loops.
    * @param {object} link - Simulation link with parallel routing information.
@@ -198,13 +205,23 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
   }
 
   /**
-   * Translates the library's node-first callback to the application event-first contract.
+   * Centers the camera on a click and delegates modifier-click impact to the application.
    * @param {import('../graph-controller.js').GraphNode} node - Clicked simulation node.
    * @param {MouseEvent} event - Native click event.
    * @returns {void}
    */
   function handleNodeClick(node, event) {
-    onNodeClick(event, node);
+    if (event.ctrlKey || event.metaKey) {
+      onNodeClick(event, node);
+      return;
+    }
+    if (![node.x, node.y, node.z].every(Number.isFinite)) return;
+    const target = new Vector3(node.x, node.y, node.z);
+    const distance = Math.max(60, Number(node.style.r) * 5);
+    const position = graph.camera().getWorldDirection(new Vector3()).multiplyScalar(-distance).add(target);
+    cameraFitted = true;
+    onCameraMove?.();
+    graph.cameraPosition(position, target, cameraDuration());
   }
 
   /**
@@ -227,7 +244,26 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
     if (layoutTicks < 2) return;
     graph.scene().updateMatrixWorld(true);
     cameraFitted = true;
-    graph.zoomToFit(0, 70);
+    graph.zoomToFit(0, Math.min(70, host.clientHeight / 5));
+  }
+
+  /** @returns {number} Camera transition duration in milliseconds. */
+  function cameraDuration() {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 500;
+  }
+
+  /** Frames every node in the current view. */
+  function fitToScreen() {
+    if (!graphData.nodes.length) return;
+    cameraFitted = true;
+    onCameraMove?.();
+    graph.zoomToFit(cameraDuration(), Math.min(70, host.clientHeight / 5));
+  }
+
+  /** @param {boolean} visible - Whether particles should move along directed links. */
+  function setParticles(visible) {
+    particlesEnabled = visible;
+    graph.linkDirectionalParticles(particleCount);
   }
 
   /**
@@ -295,11 +331,11 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
   }
 
   try {
-    graph = new ForceGraph3D(host, {controlType: 'orbit'});
+    graph = new ForceGraph3D(host, {controlType: cameraMode});
     graph.width(Math.max(1, host.clientWidth))
       .height(Math.max(1, host.clientHeight))
       .backgroundColor('#ffffff')
-      .showNavInfo(true)
+      .showNavInfo(false)
       .nodeThreeObject(createNodeObject)
       .nodeLabel(nodeLabel)
       .linkLabel(nodeLabel)
@@ -312,11 +348,27 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
       .linkDirectionalArrowLength(arrowLength)
       .linkDirectionalArrowColor(arrowColor)
       .linkDirectionalArrowRelPos(1)
+      .linkDirectionalParticles(particleCount)
+      .linkDirectionalParticleSpeed(0.006)
+      .linkDirectionalParticleWidth(link => Math.max(2.5, linkWidth(link) * 1.4))
+      .linkDirectionalParticleColor(link => color(linkColor(link)).darker(0.6).formatHex())
       .onNodeClick(handleNodeClick)
       .onNodeHover(node => hover.setNode(node?.id ?? null))
       .warmupTicks(60)
       .onEngineTick(fitInitialLayout)
       .graphData(graphData);
+
+    const help = document.createElement('div');
+    help.className = 'graph-3d-help';
+    const movement = document.createElement('p');
+    movement.textContent = cameraMode === 'fly'
+      ? 'W/S forward and back · A/D strafe · R/F up and down · Q/E roll · Arrow keys or drag the background to steer'
+      : 'Drag the background to rotate · Right-drag to pan · Scroll to zoom';
+    const actions = document.createElement('p');
+    actions.textContent = 'Click a node to center it · Ctrl/Cmd-click to toggle red impact highlights · Fit to screen for an overview';
+    help.append(movement, actions);
+    host.append(help);
+
     graph.d3Force('link').distance(linkDistance).strength(linkStrength);
     graph.d3Force('charge').strength(-400);
     resizeObserver = new ResizeObserver(resize);
@@ -326,5 +378,5 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
     throw error;
   }
 
-  return {destroy, updateImpacted, updateHovered, setHoverDirection: hover.setDirection, setWillImpact};
+  return {destroy, updateImpacted, updateHovered, setHoverDirection: hover.setDirection, fitToScreen, setParticles, setWillImpact};
 }

@@ -59,6 +59,20 @@
           <option value="upstream">Upstream (feeds into)</option>
         </select>
       </div>
+      <details id="graph-navigation" open hidden>
+        <summary>3D navigation</summary>
+        <div class="control-row">
+          <label for="camera-mode">Camera mode:</label>
+          <select id="camera-mode">
+            <option value="orbit">Orbit</option>
+            <option value="fly">Fly</option>
+          </select>
+        </div>
+        <div class="navigation-actions">
+          <button type="button" id="btn-fit-graph">Fit to screen</button>
+          <label><input id="link-particles" type="checkbox" checked> Link particles</label>
+        </div>
+      </details>
       <details id="input-diagnostics" hidden><summary>Graph input messages</summary><pre></pre></details>
       <details id="graph-inspector" hidden><summary>Graph details</summary><pre></pre></details>
     </div>

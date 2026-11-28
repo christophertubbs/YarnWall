@@ -16,13 +16,15 @@ to open the included Atlas Commerce sample.
 
 - Drag nodes to adjust the layout.
 - Use the scroll wheel to zoom the diagram.
-- Click a node to focus on paths containing it and nearby relationships outside
-  those paths. The selected node has a bold label.
+- Click a node in 2D or follow a node link in the path panel to focus on paths
+  containing it and nearby relationships. The selected node has a bold label.
 - Use the home link in the path panel to clear the selected node.
 - Use the Back arrow in Graph controls to restore the previous node selection,
   legend selection, or applied text filter. Back stays within the current page
   and is disabled until a view-changing selection has been made.
-- Ctrl+Click a node to mark it as "impacted", and downstream path segments including the node will be highlighted in red.
+- Ctrl/Cmd-click a node to mark it and affected links in red. Click it again
+  with the same modifier to clear that mark. The layout may shift as affected
+  links pull more strongly on their nodes.
 - Click a legend entry to hide that style category. The view splices links
   across hidden nodes to retain connectivity. Click the dimmed entry to restore it.
 - Enter a Liquid expression such as `type == 'method'` or
@@ -34,12 +36,18 @@ to open the included Atlas Commerce sample.
   Press Escape while focused in the panel to close it. The graph fills the screen
   beneath the overlay, and closing the panel preserves its settings.
 - Use **Graph engine** to switch between **D3 (2D)** and **3d-force-graph (3D)**.
-  In 3D, drag the background to orbit, right-drag to pan, and scroll to zoom.
   In either engine, hover a node to trace every outgoing link through the current
   view. Set **Hover direction** to **Upstream (feeds into)** to trace incoming
   links. In 2D, the nodes along the trace also get a blue outline.
   Node dragging, navigation, Ctrl/Cmd-click impact, filters, and sidebar hover
   remain available in both engines.
+- In **3D navigation**, choose **Orbit** or **Fly** under **Camera mode**.
+  Orbit supports drag to rotate, right-drag to pan, and scroll to zoom. In Fly,
+  use **W/A/S/D** to move, **R/F** to rise or descend, **Q/E** to roll, and the
+  arrow keys to look around. Drag the background to steer.
+- Click a node in 3D to center the camera on it. Use **Fit to screen** to frame
+  the current graph. **Link particles** move from source to target on directed
+  links. They start off if the browser prefers reduced motion.
 
 ### Loading graph data
 

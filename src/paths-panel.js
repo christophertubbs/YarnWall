@@ -2,7 +2,7 @@
  * Connects a nonmodal overlay panel to its persistent right-edge toggle.
  * Collapsing removes controls from keyboard navigation while retaining their state.
  * @param {HTMLElement} overlay - Wrapper containing #paths-toggle and #paths_doc.
- * @returns {void}
+ * @returns {{revealGraphCenter: () => void}} Camera navigation support.
  */
 export function initializePathsPanel(overlay) {
   const toggle = overlay.querySelector('#paths-toggle');
@@ -49,4 +49,12 @@ export function initializePathsPanel(overlay) {
   toggle.addEventListener('click', togglePanel);
   overlay.addEventListener('keydown', handleKeydown);
   setExpanded(expanded);
+
+  return {
+    revealGraphCenter() {
+      if (expanded && panel.getBoundingClientRect().left <= overlay.ownerDocument.documentElement.clientWidth / 2) {
+        setExpanded(false);
+      }
+    }
+  };
 }

@@ -22,6 +22,9 @@ const defaultButton = document.getElementById('btn-default-data');
 const graphControl = document.getElementById('graph-select-control');
 const graphSelect = document.getElementById('graph-select');
 const engineSelect = document.getElementById('graph-engine');
+const graphNavigation = document.getElementById('graph-navigation');
+const cameraMode = document.getElementById('camera-mode');
+const particleToggle = document.getElementById('link-particles');
 const hoverDirectionSelect = document.getElementById('hover-direction');
 const filterInput = document.getElementById('filter-expr');
 const backButton = document.getElementById('btn-back');
@@ -41,7 +44,8 @@ let emptyMessage = 'Drop JSON graph files here';
 const gasRequest = window.gasRequestParams || null;
 const requestOptions = gasRequest ? {headers: gasRequest._gasHeaders} : undefined;
 
-initializePathsPanel(document.getElementById('paths-overlay'));
+const pathsPanel = initializePathsPanel(document.getElementById('paths-overlay'));
+particleToggle.checked = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 document.getElementById('splash-logo').src = splashUrl;
 
 /**
@@ -156,6 +160,7 @@ function renderYarnWall(anchor = readAnchor()) {
   writeInspector(graph, anchor);
   if (!graph || graph.nodes.length === 0) {
     graphController.clear();
+    graphNavigation.hidden = true;
     legend.selectAll('*').remove();
     pathContainer.replaceChildren();
     showSplash(graph ? 'This graph has no nodes.' : emptyMessage, true);
@@ -209,8 +214,14 @@ function renderYarnWall(anchor = readAnchor()) {
   }
 
   try {
-    graphController.render({container: document.body, preparedData: prepared, anchor, onNodeClick});
+    graphController.render({
+      container: document.body, preparedData: prepared, anchor, onNodeClick,
+      cameraMode: cameraMode.value, showParticles: particleToggle.checked,
+      onCameraMove: pathsPanel.revealGraphCenter
+    });
+    graphNavigation.hidden = engineSelect.value !== '3d-force-graph' || prepared.nodes.length === 0;
   } catch (error) {
+    graphNavigation.hidden = true;
     console.error('Unable to start graph engine:', error);
     showSplash('Unable to start this graph engine. Choose another graph engine.');
   }
@@ -320,6 +331,16 @@ for (const engine of graphEngines) {
 
 engineSelect.addEventListener('change', () => {
   if (graphController.selectEngine(engineSelect.value)) renderYarnWall();
+});
+cameraMode.addEventListener('change', () => renderYarnWall());
+document.getElementById('btn-fit-graph').addEventListener('click', graphController.fitToScreen);
+particleToggle.addEventListener('change', () => graphController.setParticles(particleToggle.checked));
+
+// Fly controls listen on window. Keep navigation keys inside the sidebar when using its controls.
+const flyKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyF', 'KeyQ', 'KeyE',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+document.getElementById('paths_doc').addEventListener('keydown', event => {
+  if (!graphNavigation.hidden && cameraMode.value === 'fly' && flyKeys.has(event.code)) event.stopPropagation();
 });
 hoverDirectionSelect.addEventListener('change', () => {
   graphController.setHoverDirection(hoverDirectionSelect.value);

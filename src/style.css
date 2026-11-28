@@ -137,6 +137,8 @@ body {
 
 #toolbar {
   flex: none;
+  max-height: 60dvh;
+  overflow-y: auto;
   padding: 12px 16px;
   border-bottom: 1px solid #e2e8f0;
 }
@@ -260,6 +262,20 @@ body {
   cursor: default;
 }
 
+.navigation-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+#graph-navigation .navigation-actions button {
+  width: auto;
+  height: auto;
+  padding: 6px 8px;
+}
+
 #graph-engine, #hover-direction {
   min-width: 0;
 }
@@ -282,7 +298,7 @@ body {
   cursor: pointer;
 }
 #force-graph.will-impact text {
-  cursor: no-drop;
+  cursor: crosshair;
 }
 
 .force-graph-3d {
@@ -294,7 +310,41 @@ body {
 }
 
 #force-graph.force-graph-3d.will-impact canvas {
-  cursor: no-drop !important;
+  cursor: crosshair !important;
+}
+
+.graph-3d-help {
+  position: absolute;
+  inset: auto 8px 8px;
+  z-index: 1;
+  width: fit-content;
+  margin-inline: auto;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background-color: rgba(255, 255, 255, 0.92);
+  color: #334155;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+}
+
+.graph-3d-help p {
+  margin: 0;
+}
+
+.graph-3d-help p + p {
+  margin-top: 4px;
+}
+
+#paths-overlay[data-expanded="true"]:has(#paths_doc_content:not(:empty)) ~ .force-graph-3d .graph-3d-help {
+  right: calc(var(--paths-panel-width) + 18px);
+}
+
+@media (max-width: 640px) {
+  #paths-overlay[data-expanded="true"]:has(#paths_doc_content:not(:empty)) ~ .force-graph-3d .graph-3d-help {
+    visibility: hidden;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
