@@ -54,6 +54,19 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
   host.setAttribute('aria-label', '3D force graph');
   container.appendChild(host);
   const graphData = copyGraphData(preparedData);
+  // Capture endpoint IDs before the simulation replaces them with node objects.
+  const incoming = new Map();
+  const outgoing = new Map();
+  for (const link of graphData.links) {
+    if (!link.directed) continue;
+    if (!incoming.has(link.target)) incoming.set(link.target, []);
+    if (!outgoing.has(link.source)) outgoing.set(link.source, []);
+    incoming.get(link.target).push({next: link.source, link});
+    outgoing.get(link.source).push({next: link.target, link});
+  }
+  const highlightedLinks = new Set();
+  let hoverDirection = 'downstream';
+  let hoveredNode = null;
   /** @type {Map<string, NodeVisual>} */
   const visuals = new Map();
   let graph;
@@ -125,12 +138,24 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
   }
 
   /**
+   * Combines sidebar styles with the 3D traversal highlight, preserving red impact cues.
+   * @param {import('../graph-controller.js').GraphLink} link - Link to style.
+   * @returns {object} Current link appearance.
+   */
+  function getLinkStyle(link) {
+    const style = linkStyle(link);
+    const width = Number(style['stroke-width']);
+    if (!highlightedLinks.has(link) || style.stroke === 'none' || width === 0) return style;
+    return {...style, stroke: link.impacted ? style.stroke : '#1d4ed8', 'stroke-width': Math.max(3, width)};
+  }
+
+  /**
    * Maps the shared stroke style and impact state to a Three.js link color.
    * @param {import('../graph-controller.js').GraphLink} link - Link to style.
    * @returns {string} Link and arrow color.
    */
   function linkColor(link) {
-    const style = linkStyle(link);
+    const style = getLinkStyle(link);
     const paint = color(style.stroke);
     if (!paint) return 'rgba(0, 0, 0, 0)';
     paint.opacity *= opacity(style, 'stroke');
@@ -143,7 +168,7 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
    * @returns {number} Nonnegative link width in scene units.
    */
   function linkWidth(link) {
-    return Number(linkStyle(link)['stroke-width']);
+    return Number(getLinkStyle(link)['stroke-width']);
   }
 
   /**
@@ -152,7 +177,8 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
    * @returns {boolean} Whether to draw the link.
    */
   function linkVisible(link) {
-    return linkStyle(link).stroke !== 'none' && linkWidth(link) > 0;
+    const style = getLinkStyle(link);
+    return style.stroke !== 'none' && Number(style['stroke-width']) > 0;
   }
 
   /**
@@ -197,6 +223,38 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
   }
 
   /**
+   * Highlights every reachable directed link in the selected direction.
+   * @param {import('../graph-controller.js').GraphNode|null} node - Hovered node, or null on exit.
+   */
+  function handleNodeHover(node) {
+    hoveredNode = node;
+    if (!node && highlightedLinks.size === 0) return;
+    highlightedLinks.clear();
+    if (node) {
+      const linksByNode = hoverDirection === 'upstream' ? incoming : outgoing;
+      const visited = new Set([node.id]);
+      // Set iteration includes newly discovered nodes and visits each ID once.
+      for (const id of visited) {
+        for (const {next, link} of linksByNode.get(id) ?? []) {
+          highlightedLinks.add(link);
+          visited.add(next);
+        }
+      }
+    }
+    refreshLinkStyles();
+  }
+
+  /**
+   * Changes the traversal without remounting the graph or changing the camera.
+   * @param {'downstream'|'upstream'} direction - Direction to trace from the hovered node.
+   */
+  function setHoverDirection(direction) {
+    if (direction === hoverDirection) return;
+    hoverDirection = direction;
+    handleNodeHover(hoveredNode);
+  }
+
+  /**
    * Keeps the canvas matched to its graph area as the browser is resized.
    * @returns {void}
    */
@@ -230,6 +288,11 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
       const visual = visuals.get(node.id);
       if (visual) styleNode(node, visual);
     }
+    refreshLinkStyles();
+  }
+
+  /** Updates link and arrow appearance without changing the layout. */
+  function refreshLinkStyles() {
     graph.linkColor(linkColor).linkWidth(linkWidth).linkVisibility(linkVisible)
       .linkDirectionalArrowLength(arrowLength).linkDirectionalArrowColor(arrowColor);
   }
@@ -297,6 +360,7 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
       .linkDirectionalArrowColor(arrowColor)
       .linkDirectionalArrowRelPos(1)
       .onNodeClick(handleNodeClick)
+      .onNodeHover(handleNodeHover)
       .warmupTicks(60)
       .onEngineTick(fitInitialLayout)
       .graphData(graphData);
@@ -309,5 +373,5 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
     throw error;
   }
 
-  return {destroy, updateImpacted, updateHovered, setWillImpact};
+  return {destroy, updateImpacted, updateHovered, setHoverDirection, setWillImpact};
 }

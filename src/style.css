@@ -260,7 +260,7 @@ body {
   cursor: default;
 }
 
-#graph-engine {
+#graph-engine, #hover-direction {
   min-width: 0;
 }
 

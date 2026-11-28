@@ -33,6 +33,7 @@
  * @property {() => void} destroy - Stop timers, release resources, and remove graph DOM.
  * @property {() => void} updateImpacted - Refresh impact from prepared data in place.
  * @property {() => void} updateHovered - Refresh hover from prepared data in place.
+ * @property {(direction: 'downstream'|'upstream') => void} [setHoverDirection] - Change the node hover traversal.
  * @property {(held: boolean) => void} setWillImpact - Update the modifier-key cue.
  *
  * @typedef {Object} GraphEngine
@@ -46,6 +47,7 @@
  * @property {() => void} clear - Destroy the active graph, retaining the engine selection.
  * @property {() => void} updateImpacted - Delegate impact updates to the active graph.
  * @property {() => void} updateHovered - Delegate hover updates to the active graph.
+ * @property {(direction: 'downstream'|'upstream') => void} setHoverDirection - Retain and apply the hover direction.
  * @property {(held: boolean) => void} setWillImpact - Retain and apply the modifier-key cue.
  */
 
@@ -65,6 +67,7 @@ export function createGraphController(engines) {
   let selectedEngine = engines[0];
   let activeGraph = null;
   let modifierHeld = false;
+  let hoverDirection = 'downstream';
 
   /**
    * Releases the current instance before another renderer can mount.
@@ -97,6 +100,7 @@ export function createGraphController(engines) {
     clear();
     activeGraph = selectedEngine.render(options);
     activeGraph.setWillImpact(modifierHeld);
+    activeGraph.setHoverDirection?.(hoverDirection);
   }
 
   /**
@@ -116,6 +120,16 @@ export function createGraphController(engines) {
   }
 
   /**
+   * Retains the hover direction across graph redraws and engine switches.
+   * @param {'downstream'|'upstream'} direction - Requested traversal direction.
+   */
+  function setHoverDirection(direction) {
+    if (direction === hoverDirection) return;
+    hoverDirection = direction;
+    activeGraph?.setHoverDirection?.(direction);
+  }
+
+  /**
    * Retains modifier state even while no graph is mounted.
    * @param {boolean} held - Whether Ctrl/Cmd is held.
    * @returns {void}
@@ -125,5 +139,5 @@ export function createGraphController(engines) {
     activeGraph?.setWillImpact(held);
   }
 
-  return {selectEngine, render, clear, updateImpacted, updateHovered, setWillImpact};
+  return {selectEngine, render, clear, updateImpacted, updateHovered, setHoverDirection, setWillImpact};
 }

@@ -22,6 +22,8 @@ const defaultButton = document.getElementById('btn-default-data');
 const graphControl = document.getElementById('graph-select-control');
 const graphSelect = document.getElementById('graph-select');
 const engineSelect = document.getElementById('graph-engine');
+const hoverDirectionControl = document.getElementById('hover-direction-control');
+const hoverDirectionSelect = document.getElementById('hover-direction');
 const filterInput = document.getElementById('filter-expr');
 const backButton = document.getElementById('btn-back');
 const pathContainer = document.getElementById('paths_doc_content');
@@ -318,7 +320,11 @@ for (const engine of graphEngines) {
 }
 
 engineSelect.addEventListener('change', () => {
+  hoverDirectionControl.hidden = engineSelect.value !== '3d-force-graph';
   if (graphController.selectEngine(engineSelect.value)) renderYarnWall();
+});
+hoverDirectionSelect.addEventListener('change', () => {
+  graphController.setHoverDirection(hoverDirectionSelect.value);
 });
 graphSelect.addEventListener('change', () => {
   graphIndex = Number(graphSelect.value);

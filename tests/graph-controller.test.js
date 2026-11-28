@@ -122,6 +122,29 @@ test('clearing empty data releases resources once and retains selection and modi
   assert.deepEqual(events.slice(-2), [['3d', 'render', options], ['3d', 'modifier', false]]);
 });
 
+test('the 3D hover direction updates in place and survives engine switches', () => {
+  const {engines, events, options} = createFixture();
+  const render = engines[1].render;
+  engines[1].render = receivedOptions => ({
+    ...render(receivedOptions),
+    setHoverDirection(direction) { events.push(['3d', 'hover direction', direction]); }
+  });
+  const controller = createGraphController(engines);
+  controller.selectEngine('3d');
+  controller.render(options);
+  assert.deepEqual(events.at(-1), ['3d', 'hover direction', 'downstream']);
+
+  const eventCount = events.length;
+  controller.setHoverDirection('upstream');
+  assert.deepEqual(events.slice(eventCount), [['3d', 'hover direction', 'upstream']]);
+
+  controller.selectEngine('2d');
+  controller.render(options);
+  controller.selectEngine('3d');
+  controller.render(options);
+  assert.deepEqual(events.at(-1), ['3d', 'hover direction', 'upstream']);
+});
+
 test('invalid registries fail before mounting a graph', () => {
   assert.throws(() => createGraphController([]), /At least one/);
   const {engines} = createFixture();
