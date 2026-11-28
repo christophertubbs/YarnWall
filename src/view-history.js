@@ -1,6 +1,7 @@
 /**
  * @typedef {Object} GraphView
- * @property {string} anchor - Selected node ID from the URL hash, or an empty string.
+ * @property {string|null} anchor - Selected node ID, or null for the full graph.
+ * @property {number} [graphIndex] - Graph position within the loaded documents.
  * @property {string} filterExpression - Last successfully applied expression, not a draft.
  * @property {string[]} hiddenTypes - Node types hidden through the legend.
  *
@@ -18,6 +19,7 @@
 function copyView(view) {
   return {
     anchor: view.anchor,
+    ...(view.graphIndex === undefined ? {} : {graphIndex: view.graphIndex}),
     filterExpression: view.filterExpression,
     hiddenTypes: [...new Set(view.hiddenTypes)].sort()
   };

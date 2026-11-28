@@ -115,6 +115,26 @@ body {
   outline-offset: 3px;
 }
 
+.control-row[hidden] {
+  display: none;
+}
+
+#toolbar details {
+  margin-top: 10px;
+  font-size: 14px;
+}
+
+#toolbar summary {
+  cursor: pointer;
+}
+
+#toolbar pre {
+  max-height: 25vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 #toolbar {
   flex: none;
   padding: 12px 16px;

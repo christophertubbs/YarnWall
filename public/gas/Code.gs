@@ -4,16 +4,12 @@ function doGet(request) {
       const params = request.parameter || {};
       let t = HtmlService.createTemplateFromFile("index");
      
-      if("input" in params){
-        // Convert relative input path to absolute GAS URL...
-
-        let baseUrl = ScriptApp.getService().getUrl();
-        if (!baseUrl.endsWith("/")) {
-          baseUrl += "/";
-        }
-        // Strip leading slashes from relativePath to avoid double slashes
+      let baseUrl = ScriptApp.getService().getUrl();
+      if (!baseUrl.endsWith("/")) baseUrl += "/";
+      if ("input" in params) {
         params.input = baseUrl + params.input.replace(/^\/+/, "");
       }
+      params._gasDefaultInput = baseUrl + "data/default_jgf_data.json";
 
       params['_gasHeaders'] = {
         "Authorization": "Bearer " + ScriptApp.getOAuthToken()

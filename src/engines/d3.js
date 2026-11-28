@@ -1,7 +1,7 @@
 import * as d3 from 'd3';
 
-import { getEffectiveStyle, applyAttributes } from '../styles.js';
-import { copyGraphData, syncGraphFlag, linkStrength, linkDistance } from './graph-data.js';
+import {applyAttributes} from '../styles.js';
+import {copyGraphData, syncGraphFlag, linkStrength, linkDistance, linkStyle, graphTooltip} from './graph-data.js';
 
 /**
  * Mounts the D3 SVG force graph. Simulation mutation is confined to copied data.
@@ -11,48 +11,13 @@ import { copyGraphData, syncGraphFlag, linkStrength, linkDistance } from './grap
 export function renderD3Graph({container, preparedData, anchor, onNodeClick}) {
   const width = window.innerWidth;
   const height = window.innerHeight;
-  const userStyles = preparedData.style || {};
-
-  /**
-   * Resolves shared styles before interaction overrides.
-   * @param {string} kind - Node or link style section.
-   * @param {{type: string}} datum - Typed node or link.
-   * @returns {Object} Effective SVG style attributes.
-   */
-  function getStyle(kind, datum) {
-    return getEffectiveStyle(userStyles, kind, datum.type);
-  }
-
-  /**
-   * Applies link impact and hover overrides to a fresh style object.
-   * @param {import('../graph-controller.js').GraphLink} datum - Link to style.
-   * @returns {Object} Effective link attributes.
-   */
-  function getLinkStyle(datum) {
-    const style = getStyle('link', datum);
-    if (datum.impacted) style.stroke = 'red';
-    if (datum.hovered) style['stroke-width'] = 3;
-    return style;
-  }
-
-  /**
-   * Resolves the renderer-specific arrow marker setting.
-   * @param {import('../graph-controller.js').GraphLink} datum - Link to style.
-   * @returns {string|null} Arrow URL, or no marker.
-   */
-  function getMarkerEnd(datum) {
-    return getStyle('link', datum)['marker-end']
-      ? `url(${new URL(`#arrow-${datum.type}${datum.impacted ? '-red' : ''}`, location)})`
-      : null;
-  }
-
   /**
    * Applies node impact and hover overrides to a fresh style object.
    * @param {import('../graph-controller.js').GraphNode} datum - Node to style.
    * @returns {Object} Effective node attributes.
    */
   function getNodeStyle(datum) {
-    const style = getStyle('node', datum);
+    const style = {...datum.style};
     if (datum.impacted) {
       style.stroke = 'red';
       style['stroke-width'] = 3;
@@ -119,28 +84,45 @@ export function renderD3Graph({container, preparedData, anchor, onNodeClick}) {
     .attr('height', height)
     .attr('style', 'max-width: 100%; height: auto; font: 12px sans-serif;');
   const graph = svg.append('g');
-  const linkTypes = [...new Set(links.map(d => d.type))];
-  const markers = linkTypes.flatMap(type => [{type, red: false}, {type, red: true}]);
-  svg.append('defs').selectAll('marker')
-    .data(markers)
-    .join('marker')
-    .attr('id', d => d.red ? `arrow-${d.type}-red` : `arrow-${d.type}`)
-    .attr('viewBox', '0 -5 10 10')
-    .attr('refX', 10)
-    .attr('refY', -0.5)
-    .attr('markerWidth', 6)
-    .attr('markerHeight', 6)
-    .attr('markerUnits', 'strokeWidth')
-    .attr('orient', 'auto')
-    .append('path')
-    .attr('fill', d => d.red ? 'red' : getStyle('link', d).stroke)
-    .attr('d', 'M0,-5L10,0L0,5');
+  const defs = svg.append('defs');
+  const markers = new Map();
+
+  /**
+   * Returns a safe, local SVG arrow shared by links with the same stroke.
+   * @param {import('../graph-controller.js').GraphLink} datum - Link to evaluate.
+   * @param {object} style - Link paint and marker settings for this render.
+   * @returns {string|null} An SVG marker reference or null.
+   */
+  function markerEnd(datum, style) {
+    if (!datum.directed || !style['marker-end'] || style.stroke === 'none'
+        || Number(style['stroke-width']) === 0) return null;
+    const key = JSON.stringify([style.stroke, style['stroke-opacity']]);
+    if (!markers.has(key)) {
+      const id = `yarnwall-arrow-${markers.size}`;
+      defs.append('marker')
+        .attr('id', id)
+        .attr('viewBox', '0 -5 10 10')
+        .attr('refX', 10)
+        .attr('refY', 0)
+        .attr('markerWidth', 6)
+        .attr('markerHeight', 6)
+        .attr('markerUnits', 'strokeWidth')
+        .attr('orient', 'auto')
+        .append('path')
+        .attr('fill', style.stroke)
+        .attr('fill-opacity', style['stroke-opacity'] ?? 1)
+        .attr('d', 'M0,-5L10,0L0,5');
+      markers.set(key, id);
+    }
+    return `url(#${markers.get(key)})`;
+  }
 
   const link = graph.append('g')
     .attr('fill', 'none')
     .selectAll('path')
     .data(links)
     .join('path');
+  link.append('title').text(graphTooltip);
   const node = graph.append('g')
     .attr('fill', 'currentColor')
     .attr('stroke-linecap', 'round')
@@ -152,7 +134,7 @@ export function renderD3Graph({container, preparedData, anchor, onNodeClick}) {
     .on('click', onNodeClick);
 
   node.append('circle');
-  node.append('title').text(d => d.id);
+  node.append('title').attr('data-node-id', d => d.id).text(graphTooltip);
   node.append('text')
     .attr('x', 8)
     .attr('y', '0.31em')
@@ -170,8 +152,14 @@ export function renderD3Graph({container, preparedData, anchor, onNodeClick}) {
    */
   function tick() {
     link.attr('d', d => {
-      const radius = Math.hypot(d.target.x - d.source.x, d.target.y - d.source.y);
-      return `M${d.source.x},${d.source.y} A${radius},${radius} 0 0,1 ${d.target.x},${d.target.y}`;
+      const {x, y, style} = d.source;
+      if (d.source === d.target) {
+        const nodeRadius = Number(style.r);
+        const extent = nodeRadius + 16 + d.parallel * 9;
+        return `M${x},${y - nodeRadius} c${extent},${-extent} ${extent},${extent} ${nodeRadius},${nodeRadius}`;
+      }
+      const radius = Math.hypot(d.target.x - x, d.target.y - y) * (1 + 0.5 * d.parallel);
+      return `M${x},${y} A${radius},${radius} 0 0,1 ${d.target.x},${d.target.y}`;
     });
     node.attr('transform', d => `translate(${d.x},${d.y})`);
   }
@@ -194,8 +182,15 @@ export function renderD3Graph({container, preparedData, anchor, onNodeClick}) {
    */
   function restyle() {
     link.each(function(d) {
-      applyAttributes(d3.select(this), getLinkStyle(d));
-    }).attr('marker-end', getMarkerEnd);
+      const selection = d3.select(this);
+      const style = linkStyle(d);
+      for (const name of d.renderedAttributes ?? []) {
+        if (!Object.hasOwn(style, name)) selection.attr(name, null);
+      }
+      d.renderedAttributes = Object.keys(style);
+      applyAttributes(selection, style);
+      selection.attr('marker-end', markerEnd(d, style));
+    });
     node.select('circle').each(function(d) {
       applyAttributes(d3.select(this), getNodeStyle(d));
     });

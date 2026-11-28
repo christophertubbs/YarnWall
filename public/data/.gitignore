@@ -1,4 +1,5 @@
 **
 !.gitignore
 !default_data.json
+!default_jgf_data.json
 !default_data.schema.json
