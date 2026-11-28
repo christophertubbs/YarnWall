@@ -3,7 +3,7 @@ import { BackSide, Group, Mesh, MeshBasicMaterial, SphereGeometry } from 'three'
 import SpriteText from 'three-spritetext';
 
 import {color} from 'd3';
-import {copyGraphData, syncGraphFlag, linkStrength, linkDistance, linkStyle, graphTooltip} from './graph-data.js';
+import {copyGraphData, createHoverTraversal, syncGraphFlag, linkStrength, linkDistance, linkStyle, graphTooltip} from './graph-data.js';
 
 /**
  * @typedef {Object} NodeVisual
@@ -54,19 +54,7 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
   host.setAttribute('aria-label', '3D force graph');
   container.appendChild(host);
   const graphData = copyGraphData(preparedData);
-  // Capture endpoint IDs before the simulation replaces them with node objects.
-  const incoming = new Map();
-  const outgoing = new Map();
-  for (const link of graphData.links) {
-    if (!link.directed) continue;
-    if (!incoming.has(link.target)) incoming.set(link.target, []);
-    if (!outgoing.has(link.source)) outgoing.set(link.source, []);
-    incoming.get(link.target).push({next: link.source, link});
-    outgoing.get(link.source).push({next: link.target, link});
-  }
-  const highlightedLinks = new Set();
-  let hoverDirection = 'downstream';
-  let hoveredNode = null;
+  const hover = createHoverTraversal(graphData.links, refreshLinkStyles);
   /** @type {Map<string, NodeVisual>} */
   const visuals = new Map();
   let graph;
@@ -143,10 +131,7 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
    * @returns {object} Current link appearance.
    */
   function getLinkStyle(link) {
-    const style = linkStyle(link);
-    const width = Number(style['stroke-width']);
-    if (!highlightedLinks.has(link) || style.stroke === 'none' || width === 0) return style;
-    return {...style, stroke: link.impacted ? style.stroke : '#1d4ed8', 'stroke-width': Math.max(3, width)};
+    return linkStyle(link, hover.highlightedLinks.has(link));
   }
 
   /**
@@ -220,38 +205,6 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
    */
   function handleNodeClick(node, event) {
     onNodeClick(event, node);
-  }
-
-  /**
-   * Highlights every reachable directed link in the selected direction.
-   * @param {import('../graph-controller.js').GraphNode|null} node - Hovered node, or null on exit.
-   */
-  function handleNodeHover(node) {
-    hoveredNode = node;
-    if (!node && highlightedLinks.size === 0) return;
-    highlightedLinks.clear();
-    if (node) {
-      const linksByNode = hoverDirection === 'upstream' ? incoming : outgoing;
-      const visited = new Set([node.id]);
-      // Set iteration includes newly discovered nodes and visits each ID once.
-      for (const id of visited) {
-        for (const {next, link} of linksByNode.get(id) ?? []) {
-          highlightedLinks.add(link);
-          visited.add(next);
-        }
-      }
-    }
-    refreshLinkStyles();
-  }
-
-  /**
-   * Changes the traversal without remounting the graph or changing the camera.
-   * @param {'downstream'|'upstream'} direction - Direction to trace from the hovered node.
-   */
-  function setHoverDirection(direction) {
-    if (direction === hoverDirection) return;
-    hoverDirection = direction;
-    handleNodeHover(hoveredNode);
   }
 
   /**
@@ -360,7 +313,7 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
       .linkDirectionalArrowColor(arrowColor)
       .linkDirectionalArrowRelPos(1)
       .onNodeClick(handleNodeClick)
-      .onNodeHover(handleNodeHover)
+      .onNodeHover(node => hover.setNode(node?.id ?? null))
       .warmupTicks(60)
       .onEngineTick(fitInitialLayout)
       .graphData(graphData);
@@ -373,5 +326,5 @@ export function renderForceGraph3D({container, preparedData, anchor, onNodeClick
     throw error;
   }
 
-  return {destroy, updateImpacted, updateHovered, setHoverDirection, setWillImpact};
+  return {destroy, updateImpacted, updateHovered, setHoverDirection: hover.setDirection, setWillImpact};
 }

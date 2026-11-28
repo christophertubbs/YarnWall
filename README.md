@@ -35,9 +35,9 @@ to open the included Atlas Commerce sample.
   beneath the overlay, and closing the panel preserves its settings.
 - Use **Graph engine** to switch between **D3 (2D)** and **3d-force-graph (3D)**.
   In 3D, drag the background to orbit, right-drag to pan, and scroll to zoom.
-  Hover a node in 3D to trace every outgoing link through the current view.
-  Set **Hover direction** to **Upstream (feeds into)** to trace every incoming
-  link through the same view.
+  In either engine, hover a node to trace every outgoing link through the current
+  view. Set **Hover direction** to **Upstream (feeds into)** to trace incoming
+  links. In 2D, the nodes along the trace also get a blue outline.
   Node dragging, navigation, Ctrl/Cmd-click impact, filters, and sidebar hover
   remain available in both engines.
 

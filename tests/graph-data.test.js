@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { copyGraphData, syncGraphFlag, linkStrength, linkDistance } from '../src/engines/graph-data.js';
+import { copyGraphData, createHoverTraversal, syncGraphFlag, linkStrength, linkDistance } from '../src/engines/graph-data.js';
 
 test('simulation copies isolate coordinates and endpoint mutation from prepared data', () => {
   const prepared = {
@@ -62,6 +62,32 @@ test('missing prepared entries clear stale interaction flags', () => {
   syncGraphFlag(graph, {nodes: [], links: []}, 'impacted');
   assert.equal(graph.nodes[0].impacted, false);
   assert.equal(graph.links[0].impacted, false);
+});
+
+test('node hover traces directed branches and cycles in both directions after endpoint mutation', () => {
+  const links = [
+    {source: 'before', target: '', directed: true},
+    {source: '', target: 'after', directed: true},
+    {source: 'after', target: 'leaf', directed: true},
+    {source: 'leaf', target: 'after', directed: true},
+    {source: '', target: 'peer', directed: false}
+  ];
+  let updates = 0;
+  const hover = createHoverTraversal(links, () => updates++);
+  for (const link of links) {
+    link.source = {id: link.source};
+    link.target = {id: link.target};
+  }
+  hover.setNode('');
+  assert.deepEqual(hover.highlightedNodes, new Set(['', 'after', 'leaf']));
+  assert.deepEqual(hover.highlightedLinks, new Set(links.slice(1, 4)));
+  hover.setDirection('upstream');
+  assert.deepEqual(hover.highlightedNodes, new Set(['', 'before']));
+  assert.deepEqual(hover.highlightedLinks, new Set([links[0]]));
+  hover.setNode(null);
+  assert.equal(hover.highlightedNodes.size, 0);
+  assert.equal(hover.highlightedLinks.size, 0);
+  assert.equal(updates, 3);
 });
 
 test('link force strengths use explicit settings with independent defaults and impact precedence', () => {

@@ -24,6 +24,58 @@ export function copyGraphData(preparedData) {
 }
 
 /**
+ * Traces directed links from a hovered node within the current view.
+ * @param {import('../graph-controller.js').GraphLink[]} links - Simulation links before endpoint mutation.
+ * @param {() => void} restyle - Refreshes the current view after a traversal changes.
+ */
+export function createHoverTraversal(links, restyle) {
+  const incoming = new Map();
+  const outgoing = new Map();
+  for (const link of links) {
+    if (!link.directed) continue;
+    if (!incoming.has(link.target)) incoming.set(link.target, []);
+    if (!outgoing.has(link.source)) outgoing.set(link.source, []);
+    incoming.get(link.target).push({next: link.source, link});
+    outgoing.get(link.source).push({next: link.target, link});
+  }
+  const highlightedNodes = new Set();
+  const highlightedLinks = new Set();
+  let hoveredId = null;
+  let direction = 'downstream';
+
+  function update() {
+    highlightedNodes.clear();
+    highlightedLinks.clear();
+    if (hoveredId !== null) {
+      const linksByNode = direction === 'upstream' ? incoming : outgoing;
+      highlightedNodes.add(hoveredId);
+      // Set iteration includes newly discovered nodes and visits each ID once.
+      for (const id of highlightedNodes) {
+        for (const {next, link} of linksByNode.get(id) ?? []) {
+          highlightedLinks.add(link);
+          highlightedNodes.add(next);
+        }
+      }
+    }
+    restyle();
+  }
+
+  function setNode(id) {
+    if (id === hoveredId) return;
+    hoveredId = id;
+    update();
+  }
+
+  function setDirection(nextDirection) {
+    if (nextDirection === direction) return;
+    direction = nextDirection;
+    if (hoveredId !== null) update();
+  }
+
+  return {highlightedNodes, highlightedLinks, setNode, setDirection};
+}
+
+/**
  * Copies an interaction flag without replacing simulation coordinates or endpoints.
  * @param {{nodes: object[], links: object[]}} graphData - Simulation graph.
  * @param {{nodes: object[], links: object[]}} preparedData - Current application graph.
@@ -61,15 +113,17 @@ export function linkDistance(link) {
 /**
  * Adds temporary hover, path and impact appearance to a resolved edge style.
  * @param {import('../graph-controller.js').GraphLink} link - Link and its interaction flags.
+ * @param {boolean} [highlighted=false] - Whether node hover reaches this link.
  * @returns {object} Appearance for this frame.
  */
-export function linkStyle(link) {
-  if (!link.hovered && !link.impacted) return link.style;
-  return {
+export function linkStyle(link, highlighted = false) {
+  const style = link.hovered || link.impacted ? {
     ...link.style,
     ...(link.hovered ? {'stroke-width': 3, ...link.pathStyle} : {}),
     ...(link.impacted ? {stroke: 'red'} : {})
-  };
+  } : link.style;
+  if (!highlighted || style.stroke === 'none' || Number(style['stroke-width']) === 0) return style;
+  return {...style, stroke: link.impacted ? style.stroke : '#1d4ed8', 'stroke-width': Math.max(3, Number(style['stroke-width']))};
 }
 
 /**

@@ -1,7 +1,7 @@
 import * as d3 from 'd3';
 
 import {applyAttributes} from '../styles.js';
-import {copyGraphData, syncGraphFlag, linkStrength, linkDistance, linkStyle, graphTooltip} from './graph-data.js';
+import {copyGraphData, createHoverTraversal, syncGraphFlag, linkStrength, linkDistance, linkStyle, graphTooltip} from './graph-data.js';
 
 /**
  * Mounts the D3 SVG force graph. Simulation mutation is confined to copied data.
@@ -21,12 +21,16 @@ export function renderD3Graph({container, preparedData, anchor, onNodeClick}) {
     if (datum.impacted) {
       style.stroke = 'red';
       style['stroke-width'] = 3;
+    } else if (hover.highlightedNodes.has(datum.id)) {
+      style.stroke = '#1d4ed8';
+      style['stroke-width'] = Math.max(3, Number(style['stroke-width']));
     }
     if (datum.hovered) style.r = 6;
     return style;
   }
 
   const {nodes, links} = copyGraphData(preparedData);
+  const hover = createHoverTraversal(links, restyle);
 
   const simulation = d3.forceSimulation(nodes)
     .force('link', d3.forceLink(links)
@@ -131,6 +135,8 @@ export function renderD3Graph({container, preparedData, anchor, onNodeClick}) {
     .data(nodes)
     .join('g')
     .call(d3.drag().on('start', dragStarted).on('drag', dragged).on('end', dragEnded))
+    .on('pointerenter.hover', (_, datum) => hover.setNode(datum.id))
+    .on('pointerleave.hover', () => hover.setNode(null))
     .on('click', onNodeClick);
 
   node.append('circle');
@@ -183,7 +189,7 @@ export function renderD3Graph({container, preparedData, anchor, onNodeClick}) {
   function restyle() {
     link.each(function(d) {
       const selection = d3.select(this);
-      const style = linkStyle(d);
+      const style = linkStyle(d, hover.highlightedLinks.has(d));
       for (const name of d.renderedAttributes ?? []) {
         if (!Object.hasOwn(style, name)) selection.attr(name, null);
       }
@@ -242,10 +248,10 @@ export function renderD3Graph({container, preparedData, anchor, onNodeClick}) {
     simulation.on('tick', null);
     svg.interrupt();
     svg.on('.zoom', null);
-    node.on('.drag', null).on('click', null);
+    node.on('.drag', null).on('.hover', null).on('click', null);
     svg.remove();
   }
 
   restyle();
-  return {destroy, updateImpacted, updateHovered, setWillImpact};
+  return {destroy, updateImpacted, updateHovered, setHoverDirection: hover.setDirection, setWillImpact};
 }
